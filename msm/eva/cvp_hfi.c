@@ -780,21 +780,22 @@ static void __set_registers(struct iris_hfi_device *device)
 					reg_set->reg_tbl[i].reg,
 					reg_set->reg_tbl[i].value);
 	}
-
-	__write_register(device, CVP_CPU_CS_AXI4_QOS,
+	if(msm_cvp_noc_enable == true) {
+		__write_register(device, CVP_CPU_CS_AXI4_QOS,
 				pdata->noc_qos->axi_qos);
-	__write_register(device, CVP_NOC_PRIORITYLUT_LOW,
+		__write_register(device, CVP_NOC_PRIORITYLUT_LOW,
 				pdata->noc_qos->prioritylut_low);
-	__write_register(device, CVP_NOC_PRIORITYLUT_HIGH,
+		__write_register(device, CVP_NOC_PRIORITYLUT_HIGH,
 				pdata->noc_qos->prioritylut_high);
-	__write_register(device, CVP_NOC_URGENCY_LOW,
+		__write_register(device, CVP_NOC_URGENCY_LOW,
 				pdata->noc_qos->urgency_low);
-	__write_register(device, CVP_NOC_DANGERLUT_LOW,
+		__write_register(device, CVP_NOC_DANGERLUT_LOW,
 				pdata->noc_qos->dangerlut_low);
-	__write_register(device, CVP_NOC_SAFELUT_LOW,
+		__write_register(device, CVP_NOC_SAFELUT_LOW,
 				pdata->noc_qos->safelut_low);
-	dprintk(CVP_INFO,
+		dprintk(CVP_INFO,
 			"Setting EVA NOC QOS settings ..\n");
+	}
 #ifdef EVA_LSR//LSR regs
 	//LSR QOS Settings from Video NOC HSR
 	dprintk(CVP_INFO,
