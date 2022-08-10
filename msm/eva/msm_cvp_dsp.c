@@ -12,6 +12,8 @@
 #include "cvp_hfi.h"
 #include "cvp_dump.h"
 
+#define CDSP_DOMAIN_ID 3
+
 struct cvp_dsp_apps gfa_cv;
 static int hlosVM[HLOS_VM_NUM] = {VMID_HLOS};
 static int dspVM[DSP_VM_NUM] = {VMID_HLOS, VMID_CDSP_Q6};
@@ -827,7 +829,7 @@ static int cvp_reinit_dsp(void)
 }
 
 static struct cvp_dsp_fastrpc_driver_entry *cvp_find_fastrpc_node_with_handle(
-			uint32_t handle)
+			uint64_t handle)
 {
 	struct cvp_dsp_apps *me = &gfa_cv;
 	struct list_head *ptr = NULL, *next = NULL;
@@ -846,12 +848,12 @@ static struct cvp_dsp_fastrpc_driver_entry *cvp_find_fastrpc_node_with_handle(
 	}
 	mutex_unlock(&me->fastrpc_driver_list.lock);
 
-	dprintk(CVP_DSP, "%s found fastrpc probe handle %pK pid 0x%x\n",
+	dprintk(CVP_DSP, "%s found fastrpc probe handle %pK pid_and_domain 0x%x\n",
 		__func__, frpc_node, handle);
 	return frpc_node;
 }
 
-static void eva_fastrpc_driver_unregister(uint32_t handle, bool force_exit);
+static void eva_fastrpc_driver_unregister(uint64_t handle, bool force_exit);
 
 static int cvp_fastrpc_probe(struct fastrpc_device *rpc_dev)
 {
@@ -968,11 +970,16 @@ int cvp_dsp_fastrpc_unmap(uint32_t process_id, struct cvp_internal_buf *buf)
 	struct cvp_dsp_fastrpc_driver_entry *frpc_node = NULL;
 	struct fastrpc_device *frpc_device = NULL;
 	int rc = 0;
+	char strhandle[12];
+	uint64_t pid_and_domain = 0;
 
-	frpc_node = cvp_find_fastrpc_node_with_handle(process_id);
+	snprintf(strhandle, 12, "%d%d", process_id, CDSP_DOMAIN_ID);
+	kstrtou64(strhandle, 0, &pid_and_domain);
+
+	frpc_node = cvp_find_fastrpc_node_with_handle(pid_and_domain);
 	if (!frpc_node) {
-		dprintk(CVP_ERR, "%s no frpc node for process id %d\n",
-			__func__, process_id);
+		dprintk(CVP_ERR, "%s no frpc node for process id %d, pid_and_domain = %d\n",
+			__func__, process_id, pid_and_domain);
 		return -EINVAL;
 	}
 	frpc_device = frpc_node->cvp_fastrpc_device;
@@ -993,11 +1000,15 @@ int cvp_dsp_del_sess(uint32_t process_id, struct msm_cvp_inst *inst)
 	struct list_head *ptr = NULL, *next = NULL;
 	struct msm_cvp_inst *sess;
 	bool found = false;
+	char strhandle[12];
+	uint64_t pid_and_domain = 0;
 
-	frpc_node = cvp_find_fastrpc_node_with_handle(process_id);
+	snprintf(strhandle, 12, "%d%d", process_id, CDSP_DOMAIN_ID);
+	kstrtou64(strhandle, 0, &pid_and_domain);
+	frpc_node = cvp_find_fastrpc_node_with_handle(pid_and_domain);
 	if (!frpc_node) {
-		dprintk(CVP_ERR, "%s no frpc node for process id %d\n",
-				__func__, process_id);
+		dprintk(CVP_ERR, "%s no frpc node for process id %d, pid_and_domain = %d\n",
+				__func__, process_id, pid_and_domain);
 		return -EINVAL;
 	}
 	mutex_lock(&frpc_node->dsp_sessions.lock);
@@ -1020,14 +1031,14 @@ int cvp_dsp_del_sess(uint32_t process_id, struct msm_cvp_inst *inst)
 	return 0;
 }
 
-static int eva_fastrpc_driver_register(uint32_t handle)
+static int eva_fastrpc_driver_register(uint64_t handle)
 {
 	struct cvp_dsp_apps *me = &gfa_cv;
 	int rc = 0;
 	struct cvp_dsp_fastrpc_driver_entry *frpc_node = NULL;
 	bool skip_deregister = true;
 
-	dprintk(CVP_DSP, "%s -> cvp_find_fastrpc_node_with_handle pid 0x%x\n",
+	dprintk(CVP_DSP, "%s -> cvp_find_fastrpc_node_with_handle pid_and_domain 0x%x\n",
 			__func__, handle);
 	frpc_node = cvp_find_fastrpc_node_with_handle(handle);
 
@@ -1050,6 +1061,8 @@ static int eva_fastrpc_driver_register(uint32_t handle)
 		mutex_lock(&me->driver_name_lock);
 		rc = eva_fastrpc_driver_get_name(frpc_node);
 		mutex_unlock(&me->driver_name_lock);
+		dprintk(CVP_DSP, "%s fastrpc register driver calling frpc_node->cvp_fastrpc_driver.handle %lld\n",
+				__func__, frpc_node->cvp_fastrpc_driver.handle);
 		if (rc) {
 			dprintk(CVP_ERR, "%s fastrpc get name fail err %d\n",
 				__func__, rc);
@@ -1107,17 +1120,22 @@ fail_fastrpc_driver_get_name:
 	return -EINVAL;
 }
 
-static void eva_fastrpc_driver_unregister(uint32_t handle, bool force_exit)
+static void eva_fastrpc_driver_unregister(uint64_t handle, bool force_exit)
 {
 	struct cvp_dsp_apps *me = &gfa_cv;
 	struct cvp_dsp_fastrpc_driver_entry *frpc_node = NULL;
 	struct cvp_dsp2cpu_cmd_msg *dsp2cpu_cmd = &me->pending_dsp2cpu_cmd;
+	char strhandle[12];
+	uint64_t pid_and_domain = 0;
 
 	dprintk(CVP_DSP, "%s Unregister fastrpc driver handle 0x%x, force %d\n",
 		__func__, handle, (uint32_t)force_exit);
 
 	/* Foundd fastrpc node */
-	frpc_node = cvp_find_fastrpc_node_with_handle(dsp2cpu_cmd->pid);
+	snprintf(strhandle, 12, "%d%d", dsp2cpu_cmd->pid, CDSP_DOMAIN_ID);
+	kstrtou64(strhandle, 0, &pid_and_domain);
+	dprintk(CVP_DSP, "%s Passing pid_and_domain = %lld in cvp_find_fastrpc_node_with_handle call, pid = %d\n", __func__, pid_and_domain, dsp2cpu_cmd->pid);
+	frpc_node = cvp_find_fastrpc_node_with_handle(pid_and_domain);
 
 	if (frpc_node == NULL) {
 		dprintk(CVP_DSP, "%s fastrpc handle 0x%x unregistered\n",
@@ -1310,6 +1328,8 @@ static void __dsp_cvp_sess_create(struct cvp_dsp_cmd_msg *cmd)
 	struct pid *pid_s = NULL;
 	struct task_struct *task = NULL;
 	struct cvp_hfi_device *hdev;
+	char strhandle[12];
+	uint64_t pid_and_domain = 0;
 
 	cmd->ret = 0;
 
@@ -1321,7 +1341,10 @@ static void __dsp_cvp_sess_create(struct cvp_dsp_cmd_msg *cmd)
 		dsp2cpu_cmd->is_secure,
 		dsp2cpu_cmd->pid);
 
-	rc = eva_fastrpc_driver_register(dsp2cpu_cmd->pid);
+	snprintf(strhandle, 12, "%d%d", dsp2cpu_cmd->pid, CDSP_DOMAIN_ID);
+	kstrtou64(strhandle, 0, &pid_and_domain);
+	dprintk(CVP_DSP, "%s Passing pid_and_domain = %lld in eva_fastrpc_driver_register call, pid = %d\n", __func__, pid_and_domain, dsp2cpu_cmd->pid);
+	rc = eva_fastrpc_driver_register(pid_and_domain);
 	if (rc) {
 		dprintk(CVP_ERR, "%s Register fastrpc driver fail\n", __func__);
 		cmd->ret = -1;
@@ -1360,7 +1383,8 @@ static void __dsp_cvp_sess_create(struct cvp_dsp_cmd_msg *cmd)
 	cmd->session_cpu_high = (uint32_t)((inst_handle & HIGH32) >> 32);
 	cmd->session_cpu_low = (uint32_t)(inst_handle & LOW32);
 
-	frpc_node = cvp_find_fastrpc_node_with_handle(dsp2cpu_cmd->pid);
+	dprintk(CVP_DSP, "%s Passing pid_and_domain = %lld in cvp_find_fastrpc_node_with_handle call, pid = %d\n", __func__, pid_and_domain, dsp2cpu_cmd->pid);
+	frpc_node = cvp_find_fastrpc_node_with_handle(pid_and_domain);
 	if (frpc_node)
 		eva_fastrpc_driver_add_sess(frpc_node, inst);
 
@@ -1399,7 +1423,7 @@ fail_session_create:
 	msm_cvp_close(inst);
 fail_msm_cvp_open:
 	/* unregister fastrpc driver */
-	eva_fastrpc_driver_unregister(dsp2cpu_cmd->pid, false);
+	eva_fastrpc_driver_unregister((uint64_t)dsp2cpu_cmd->pid, false);
 	cmd->ret = -1;
 }
 
@@ -1412,6 +1436,8 @@ static void __dsp_cvp_sess_delete(struct cvp_dsp_cmd_msg *cmd)
 	struct cvp_dsp_fastrpc_driver_entry *frpc_node = NULL;
 	struct task_struct *task = NULL;
 	struct cvp_hfi_device *hdev;
+	char strhandle[12];
+	uint64_t pid_and_domain = 0;
 
 	cmd->ret = 0;
 
@@ -1422,7 +1448,10 @@ static void __dsp_cvp_sess_delete(struct cvp_dsp_cmd_msg *cmd)
 		dsp2cpu_cmd->session_cpu_high,
 		dsp2cpu_cmd->pid);
 
-	frpc_node = cvp_find_fastrpc_node_with_handle(dsp2cpu_cmd->pid);
+	snprintf(strhandle, 12, "%d%d", dsp2cpu_cmd->pid, CDSP_DOMAIN_ID);
+	kstrtou64(strhandle, 0, &pid_and_domain);
+	dprintk(CVP_DSP, "%s Passing pid_and_domain = %lld in cvp_find_fastrpc_node_with_handle call, pid = %d\n", __func__, pid_and_domain, dsp2cpu_cmd->pid);
+	frpc_node = cvp_find_fastrpc_node_with_handle(pid_and_domain);
 	if (!frpc_node) {
 		dprintk(CVP_ERR, "%s pid 0x%x not registered with fastrpc\n",
 			__func__, dsp2cpu_cmd->pid);
@@ -1468,7 +1497,7 @@ static void __dsp_cvp_sess_delete(struct cvp_dsp_cmd_msg *cmd)
 	}
 
 	/* unregister fastrpc driver */
-	eva_fastrpc_driver_unregister(dsp2cpu_cmd->pid, false);
+	eva_fastrpc_driver_unregister((uint64_t)dsp2cpu_cmd->pid, false);
 
 	if (task)
 		put_task_struct(task);
@@ -1656,6 +1685,8 @@ static void __dsp_cvp_mem_alloc(struct cvp_dsp_cmd_msg *cmd)
 
 	struct fastrpc_device *frpc_device = NULL;
 	struct cvp_dsp_fastrpc_driver_entry *frpc_node = NULL;
+	char strhandle[12];
+	uint64_t pid_and_domain = 0;
 
 	cmd->ret = 0;
 
@@ -1666,7 +1697,10 @@ static void __dsp_cvp_mem_alloc(struct cvp_dsp_cmd_msg *cmd)
 		dsp2cpu_cmd->session_cpu_high,
 		dsp2cpu_cmd->pid);
 
-	frpc_node = cvp_find_fastrpc_node_with_handle(dsp2cpu_cmd->pid);
+	snprintf(strhandle, 12, "%d%d", dsp2cpu_cmd->pid, CDSP_DOMAIN_ID);
+	kstrtou64(strhandle, 0, &pid_and_domain);
+	dprintk(CVP_DSP, "%s Passing pid_and_domain = %lld in cvp_find_fastrpc_node_with_handle call, pid = %d\n", __func__, pid_and_domain, dsp2cpu_cmd->pid);
+	frpc_node = cvp_find_fastrpc_node_with_handle(pid_and_domain);
 	if (!frpc_node) {
 		dprintk(CVP_ERR, "%s Failed to find fastrpc node 0x%x\n",
 				__func__, dsp2cpu_cmd->pid);
@@ -1738,6 +1772,8 @@ static void __dsp_cvp_mem_free(struct cvp_dsp_cmd_msg *cmd)
 
 	struct fastrpc_device *frpc_device = NULL;
 	struct cvp_dsp_fastrpc_driver_entry *frpc_node = NULL;
+	char strhandle[12];
+	uint64_t pid_and_domain = 0;
 
 	cmd->ret = 0;
 
@@ -1758,7 +1794,10 @@ static void __dsp_cvp_mem_free(struct cvp_dsp_cmd_msg *cmd)
 		return;
 	}
 
-	frpc_node = cvp_find_fastrpc_node_with_handle(dsp2cpu_cmd->pid);
+	snprintf(strhandle, 12, "%d%d", dsp2cpu_cmd->pid, CDSP_DOMAIN_ID);
+	kstrtou64(strhandle, 0, &pid_and_domain);
+	dprintk(CVP_DSP, "%s Passing pid_and_domain = %lld in cvp_find_fastrpc_node_with_handle call, pid = %d\n", __func__, pid_and_domain, dsp2cpu_cmd->pid);
+	frpc_node = cvp_find_fastrpc_node_with_handle(pid_and_domain);
 	if (!frpc_node) {
 		dprintk(CVP_ERR, "%s Failed to find fastrpc node 0x%x\n",
 				__func__, dsp2cpu_cmd->pid);
