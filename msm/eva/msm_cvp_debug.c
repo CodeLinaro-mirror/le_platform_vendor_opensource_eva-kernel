@@ -20,6 +20,8 @@ EXPORT_SYMBOL(msm_cvp_debug);
 int msm_cvp_debug_out = CVP_OUT_PRINTK;
 EXPORT_SYMBOL(msm_cvp_debug_out);
 
+int msm_ftrace_cvp_debug = 0x0;
+EXPORT_SYMBOL(msm_ftrace_cvp_debug);
 int msm_cvp_fw_debug = 0x18;
 int msm_cvp_fw_debug_mode = 1;
 int msm_cvp_fw_low_power_mode = 1;
@@ -39,6 +41,7 @@ bool msm_cvp_mmrm_enabled = !true;
 bool msm_cvp_dcvs_disable = !true;
 int msm_cvp_minidump_enable = !1;
 bool msm_cvp_noc_enable = true;
+bool lsr_session_enabled = false;
 #define MAX_DBG_BUF_SIZE 4096
 
 struct cvp_core_inst_pair {
@@ -298,6 +301,7 @@ struct dentry *msm_cvp_debugfs_init_drv(void)
 	}
 
 	debugfs_create_x32("debug_level", 0644, dir, &msm_cvp_debug);
+	debugfs_create_x32("ftrace_debug_level", 0644, dir, &msm_ftrace_cvp_debug);
 	debugfs_create_x32("fw_level", 0644, dir, &msm_cvp_fw_debug);
 	debugfs_create_u32("fw_debug_mode", 0644, dir, &msm_cvp_fw_debug_mode);
 	debugfs_create_u32("fw_low_power_mode", 0644, dir,

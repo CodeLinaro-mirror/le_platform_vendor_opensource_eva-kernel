@@ -114,7 +114,7 @@ static int __release_subcaches(struct iris_hfi_device *device);
 static int __disable_subcaches(struct iris_hfi_device *device);
 static int __power_collapse(struct iris_hfi_device *device, bool force);
 static int iris_hfi_noc_error_info(void *dev);
-
+static int iris_disable_spad_subcache(void *dev);
 static void interrupt_init_iris2(struct iris_hfi_device *device);
 static void setup_dsp_uc_memmap_vpu5(struct iris_hfi_device *device);
 static void clock_config_on_enable_vpu5(struct iris_hfi_device *device);
@@ -1811,14 +1811,18 @@ static int __interface_queues_init(struct iris_hfi_device *dev)
 		dprintk(CVP_ERR, "dsp_queues_init failed\n");
 		goto fail_alloc_queue;
 	}
-#if IS_REACHABLE(CONFIG_QCOM_KGSL)
-	rc = __interface_gpu_init();
-	if(rc){
-		dprintk(CVP_ERR, "(kgsl/gpu)_eva_interface failed\n");
-		return -EINVAL;
+//#if IS_REACHABLE(CONFIG_QCOM_KGSL)
+        if(lsr_session_enabled){
+		rc = __interface_gpu_init();
+		if(rc){
+			dprintk(CVP_ERR, "(kgsl/gpu)_eva_interface failed\n");
+			return -EINVAL;
+		}
 	}
-#endif
+
+//#endif
 	__setup_ucregion_memory_map(dev);
+	__write_register(dev, CVP_CPU_CS_SCIBARG3,0 );
 	return 0;
 fail_alloc_queue:
 	return -ENOMEM;
@@ -2019,7 +2023,6 @@ static int iris_hfi_core_init(void *device)
 		rc = -ENOMEM;
 		goto err_core_init;
 	}
-
 	// Add node for dev struct
 	add_va_node_to_list(CVP_QUEUE_DUMP, dev,
 			sizeof(struct iris_hfi_device),
@@ -2148,9 +2151,12 @@ static int iris_hfi_core_release(void *dev)
 
 	__resume(device);
 	__set_state(device, IRIS_STATE_DEINIT);
-#if IS_REACHABLE(CONFIG_QCOM_KGSL)
-	__interface_gpu_deinit();
-#endif
+//#if IS_REACHABLE(CONFIG_QCOM_KGSL)
+	if(lsr_session_enabled){
+		__interface_gpu_deinit();
+		lsr_session_enabled = false;
+	}
+//#endif
 	__dsp_shutdown(device, 0);
 
 	__disable_subcaches(device);
@@ -3973,8 +3979,7 @@ static int iris_enable_spad_subcache(void *dev)
 	return 0;
 
 err_activate_fail:
-	__release_subcaches(device);
-	__disable_subcaches(device);
+	iris_disable_spad_subcache(device);
 	mutex_unlock(&device->lock);
 	return 0;
 }
@@ -5778,3 +5783,11 @@ err_iris_hfi_init:
 	return rc;
 }
 
+void lsr_smmu_fault_handler_notifier(struct iris_hfi_device *device)
+{
+	uint32_t read_val = 0;
+	__write_register(device, CVP_CPU_CS_SCIBARG3, 1);
+	read_val = __read_register(device, CVP_CPU_CS_SCIBARG3);
+	dprintk(CVP_INFO, "CVP_CPU_CS_SCIBARG3:  read_val : %d\n",read_val);
+	__write_register(device, CVP_CPU_CS_H2ASOFTINT, 1);
+}
