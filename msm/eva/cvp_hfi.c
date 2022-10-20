@@ -2507,6 +2507,40 @@ err_create_pkt:
 	mutex_unlock(&device->lock);
 	return rc;
 }
+static int iris_hfi_session_stop(void *sess)
+{
+	//struct cvp_session_release_buffers_packet pkt;
+	struct cvp_session_stop_packet pkt;
+	int rc = 0;
+	struct cvp_hal_session *session = sess;
+	struct iris_hfi_device *device;
+
+	if (!session || !session->device) {
+		dprintk(CVP_ERR, "Invalid Params\n");
+		return -EINVAL;
+	}
+
+	device = session->device;
+	mutex_lock(&device->lock);
+
+	if (!__is_session_valid(device, session, __func__)) {
+		rc = -ECONNRESET;
+		goto err_create_pkt;
+	}
+
+	rc = call_hfi_pkt_op(device, session_stop, &pkt, session);
+	if (rc) {
+		dprintk(CVP_ERR, "session_stop: failed to create pkt\n");
+		goto err_create_pkt;
+	}
+
+	if (__iface_cmdq_write(session->device, &pkt))
+		rc = -ENOTEMPTY;
+
+err_create_pkt:
+	mutex_unlock(&device->lock);
+	return rc;
+}
 
 static int iris_hfi_session_send(void *sess,
 		struct eva_kmd_hfi_packet *in_pkt)
@@ -4352,7 +4386,7 @@ static int __vote_spad_clks(struct iris_hfi_device *device)
 
 	dprintk(CVP_PWR,
 			"Voting gcc_ddrss_spad_clk : Calling msm_cvp_vote_clk .....\n");
-		rc =  msm_cvp_vote_clk(device,"gcc_ddrss_spad_clk", 400000000);
+		rc =  msm_cvp_vote_clk(device,"gcc_ddrss_spad_clk", 300000000);
 
 		if (rc) {
 			dprintk(CVP_ERR, "Failed to vote gcc_ddrss_spad_clk clk: %d\n", rc);
@@ -4429,7 +4463,7 @@ dprintk(CVP_PWR,
 	}
 	dprintk(CVP_PWR,
 			"Voting gcc_iris_ss_spd_axi1_clk : Calling msm_cvp_vote_clk .....\n");
-		rc =  msm_cvp_vote_clk(device,"gcc_iris_ss_spd_axi1_clk", 400000000);
+		rc =  msm_cvp_vote_clk(device,"gcc_iris_ss_spd_axi1_clk", 300000000);
 
 		if (rc) {
 			dprintk(CVP_ERR, "Failed to vote gcc_iris_ss_spd_axi1_clk clk: %d\n", rc);
@@ -5314,18 +5348,20 @@ static int __dev_regspace_unmap(struct iris_hfi_device *device)
 	cb = msm_cvp_smem_get_context_bank(device->res, 0);
 	if (!cb) {
 			dprintk(CVP_ERR," %s: failed to get context bank\n", __func__);
+			rc = -EINVAL;
+			return rc;
 	}
+	else{
 	iommu_unmap(cb->domain, device->res->ipclite_iova, device->res->ipclite_size);//
 	iommu_unmap(cb->domain, device->res->display_iova, device->res->display_size);//
 	iommu_unmap(cb->domain, device->res->aontimers_iova, device->res->aontimers_size);//
 	iommu_unmap(cb->domain, device->res->hwmutex_iova, device->res->hwmutex_size);//
-
 	iommu_unmap(cb->domain, SPAD0_LPI_LB_IOVA, SPAD0_LPI_LB_REG_SIZE);//
 	iommu_unmap(cb->domain, SPAD1_LPI_LB_IOVA, SPAD1_LPI_LB_REG_SIZE);//
 	iommu_unmap(cb->domain, SPAD_BROADCAST_ORLPI_LB_IOVA, SPAD_BROADCAST_ORLPI_LB_REG_SIZE);//
 	iommu_unmap(cb->domain, SPAD_BROADCAST_ANDLPI_LB_IOVA, SPAD_BROADCAST_ANDLPI_LB_REG_SIZE);//
+	}
 	return rc;
-
 }
 static int __llcc_regspace_unmap(struct iris_hfi_device *device)
 {
@@ -5335,14 +5371,15 @@ static int __llcc_regspace_unmap(struct iris_hfi_device *device)
 	cb = msm_cvp_smem_get_context_bank(device->res, 0);
 	if (!cb) {
 			dprintk(CVP_ERR," %s: failed to get context bank\n", __func__);
+			rc = -EINVAL;
+            return rc;
 	}
-
+	else{
 	iommu_unmap(cb->domain, device->res->llccevaleft_iova, device->res->llccevaleft_size);//
 	iommu_unmap(cb->domain, device->res->llccevaright_iova, device->res->llccevaright_size);//
 	iommu_unmap(cb->domain, device->res->llccevagain_iova, device->res->llccevagain_size);//
-
+	}
 	return rc;
-
 }
 static int __load_fw(struct iris_hfi_device *device)
 {
@@ -5831,6 +5868,7 @@ static void iris_init_hfi_callbacks(struct cvp_hfi_device *hdev)
 	hdev->session_set_buffers = iris_hfi_session_set_buffers;
 	hdev->session_release_buffers = iris_hfi_session_release_buffers;
 	hdev->session_send = iris_hfi_session_send;
+	hdev->session_stop = iris_hfi_session_stop;
 	hdev->session_flush = iris_hfi_session_flush;
 	hdev->scale_clocks = iris_hfi_scale_clocks;
 	hdev->vote_bus = iris_hfi_vote_buses;

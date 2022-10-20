@@ -67,6 +67,10 @@ enum cvp_status {
 	CVP_ERR_CLIENT_PRESENT = 0x90000001,
 	CVP_ERR_CLIENT_FATAL,
 	CVP_ERR_CMD_QUEUE_FULL,
+        CVP_ERR_LSR_STALL_DETECTED,
+        CVP_ERR_LSR_FENCE_FAILURE,
+        CVP_ERR_LSR_CDM_BUFFER_NULL,
+        CVP_ERR_LSR_INPUT_TASKQ_FULL,
 	CVP_ERR_UNUSED = 0x10000000
 };
 
@@ -82,6 +86,7 @@ enum hal_ssr_trigger_type {
 #if IS_REACHABLE(CONFIG_QCOM_KGSL)
 	SSR_GPU,
 #endif
+	SSR_HW_FENCE_TIMEOUT,
 };
 
 enum hal_intra_refresh_mode {
@@ -264,6 +269,7 @@ struct cvp_hfi_device {
 	int (*session_abort)(void *session);
 	int (*session_set_buffers)(void *sess, u32 iova, u32 size);
 	int (*session_release_buffers)(void *sess);
+	int (*session_stop)(void *session);
 	int (*session_send)(void *sess, struct eva_kmd_hfi_packet *in_pkt);
 	int (*session_flush)(void *sess);
 	int (*scale_clocks)(void *dev, u32 freq);
