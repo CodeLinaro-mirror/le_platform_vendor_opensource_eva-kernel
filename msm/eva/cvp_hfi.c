@@ -79,10 +79,10 @@ extern bool auto_boot_time;
 const int cvp_max_packets = 32;
 static bool from_callback = false;
 static bool reset_pulse_applied = false;
+static bool poweron_inprogress = false;
 #ifdef MMCX_PROXY_ENABLE
 static bool mmcx_proxy_vote = false;
 #endif
-bool sreg_clocks_deinited = false;
 
 static void iris_hfi_pm_handler(struct work_struct *work);
 static DECLARE_DELAYED_WORK(iris_hfi_pm_work, iris_hfi_pm_handler);
@@ -2161,6 +2161,7 @@ static int iris_hfi_core_release(void *dev)
 //#endif
 	__dsp_shutdown(device, 0);
 
+	__release_subcaches(device);
 	__disable_subcaches(device);
 	__unload_fw(device);
 		__dev_regspace_unmap(device);
@@ -3417,7 +3418,7 @@ static int __handle_sw_ctrl_disable(struct iris_hfi_device *device,
 
 	rst_info = rst_set->reset_tbl[reset_index];
 	rst = rst_info.rst;
-	dprintk(CVP_WARN, "SW_CTRL_CLK_DISABLE: reset name %s \n", rst_set->reset_tbl[reset_index].name);
+	dprintk(CVP_PWR, "SW_CTRL_CLK_DISABLE: reset name %s \n", rst_set->reset_tbl[reset_index].name);
 
 	if (!(strcmp(rst_set->reset_tbl[reset_index].name, "cvp_axi0_reset"))) {
 		rc = msm_cvp_disable_sw_ctrl(device, "gcc_video_axi0_sreg");
@@ -3436,12 +3437,11 @@ static int __handle_sw_ctrl_disable(struct iris_hfi_device *device,
 	}
 	else if (!(strcmp(rst_set->reset_tbl[reset_index].name, "iris_ss_spd_axi1_reset"))) {
 		rc = msm_cvp_disable_sw_ctrl(device, "gcc_iris_ss_spd_axi1_sreg");
-		sreg_clocks_deinited = false;
 		if (rc)
 			goto failed_to_sw_ctrl;
 	}
 	else {
-		dprintk(CVP_WARN, "SW_CTRL_CLK_DISABLE: SW_CTRL not required for %s\n", rst_set->reset_tbl[reset_index].name);
+		dprintk(CVP_PWR, "SW_CTRL_CLK_DISABLE: SW_CTRL not required for %s\n", rst_set->reset_tbl[reset_index].name);
 		goto skip_sw_ctrl;
 	}
 
@@ -3468,7 +3468,7 @@ static int __handle_sw_ctrl_enable(struct iris_hfi_device *device,
 
 	rst_info = rst_set->reset_tbl[reset_index];
 	rst = rst_info.rst;
-	dprintk(CVP_WARN, "SW_CTRL_CLK_ENABLE: reset name %s \n", rst_set->reset_tbl[reset_index].name);
+	dprintk(CVP_PWR, "SW_CTRL_CLK_ENABLE: reset name %s \n", rst_set->reset_tbl[reset_index].name);
 
 	if (!(strcmp(rst_set->reset_tbl[reset_index].name, "cvp_axi0_reset"))) {
 		sreg_name = "gcc_video_axi0_sreg";
@@ -3495,14 +3495,13 @@ static int __handle_sw_ctrl_enable(struct iris_hfi_device *device,
 			goto failed_to_sw_ctrl;
 	}
 	else {
-		dprintk(CVP_WARN, "SW_CTRL_CLK_ENABLE: SW_CTRL not required for %s\n", rst_set->reset_tbl[reset_index].name);
+		dprintk(CVP_PWR, "SW_CTRL_CLK_ENABLE: SW_CTRL not required for %s\n", rst_set->reset_tbl[reset_index].name);
 		goto skip_sw_ctrl;
 	}
 
 	return 0;
 
 failed_to_sw_ctrl:
-	// dprintk(CVP_ERR, "SW_CTRL_CLK_ENABLE: Failed to enable SW_CTRL for %s, rc = %d \n", rst_set->reset_tbl[reset_index].name, rc);
 	dprintk(CVP_ERR, "SW_CTRL_CLK_ENABLE: Failed to enable SW_CTRL for %s, rc = %d \n", sreg_name, rc);
 skip_sw_ctrl:
 	return rc;
@@ -4194,6 +4193,7 @@ static int __set_subcaches(struct iris_hfi_device *device)
 	return 0;
 
 err_fail_set_subacaches:
+	__release_subcaches(device);
 	__disable_subcaches(device);
 
 	return 0;
@@ -4234,13 +4234,13 @@ static int __release_subcaches(struct iris_hfi_device *device)
 		dprintk(CVP_CORE, "Releasing %d subcaches\n", c);
 		rhdr.resource_handle = sc_res_info; /* cookie */
 		rhdr.resource_id = CVP_RESOURCE_SYSCACHE;
-
-		rc = __core_release_resource(device, &rhdr);
-		if (rc)
-			dprintk(CVP_WARN,
-				"Failed to release %d subcaches\n", c);
-	}
-
+		if(device->state != IRIS_STATE_DEINIT) {
+			rc = __core_release_resource(device, &rhdr);
+			if (rc)
+				dprintk(CVP_WARN,
+					"Failed to release %d subcaches\n", c);
+			}
+		}
 	device->res->sys_cache_res_set = false;
 
 	return 0;
@@ -4644,7 +4644,7 @@ static inline int __suspend(struct iris_hfi_device *device)
 		dprintk(CVP_WARN, "Failed to suspend cvp core %d\n", rc);
 		goto err_tzbsp_suspend;
 	}
-
+	__release_subcaches(device);
 	__disable_subcaches(device);
 
 	call_iris_op(device, power_off, device);
@@ -4706,7 +4706,7 @@ exit:
 static int eva_mmcx_cb(struct notifier_block *nb, unsigned long evt, void *p)
 {
 #ifdef MMCX_CB_RESET_ENABLE
-	int rc = 0;
+	int rc = NOTIFY_OK;
 	struct iris_hfi_device *device = container_of(nb, struct iris_hfi_device, mmcx_PC_nb);
 #endif
 	dprintk(CVP_WARN, " ENTER: %s function \n", __FUNCTION__);
@@ -4720,9 +4720,16 @@ static int eva_mmcx_cb(struct notifier_block *nb, unsigned long evt, void *p)
 			return NOTIFY_OK;
 		}
 
+		if (poweron_inprogress) {
+			dprintk(CVP_WARN, "EVA Power-ON in-progress, notify stop to MMCX!\n");
+			return NOTIFY_STOP;
+		}
+
+		mutex_lock(&device->mmcx_lock);
 		from_callback = true;
 		rc = call_iris_op(device, reset_ahb2axi_bridge, device);
 		if (rc) {
+			rc = NOTIFY_STOP;
 			dprintk(CVP_ERR, "Failed to execute reset pulse %d\n", rc);
 		}
 		else {
@@ -4730,6 +4737,8 @@ static int eva_mmcx_cb(struct notifier_block *nb, unsigned long evt, void *p)
 			from_callback = false;
 			reset_pulse_applied = true;
 		}
+		mutex_unlock(&device->mmcx_lock);
+
 		break;
 	default:
 	    dprintk(CVP_WARN, "default evt type = %d\n", evt);
@@ -4737,7 +4746,7 @@ static int eva_mmcx_cb(struct notifier_block *nb, unsigned long evt, void *p)
 	}
 #endif
     dprintk(CVP_WARN, " EXIT: %s function \n", __FUNCTION__);
-	return NOTIFY_OK;
+	return rc;
 }
 
 static int __register_for_MMCX(struct iris_hfi_device *device)
@@ -5125,7 +5134,11 @@ static inline int __resume(struct iris_hfi_device *device)
 	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
 
 	dprintk(CVP_PWR, "Resuming from power collapse\n");
+	mutex_lock(&device->mmcx_lock);
+	poweron_inprogress = true;
 	rc = __iris_power_on(device);
+	poweron_inprogress = false;
+	mutex_unlock(&device->mmcx_lock);
 	if (rc) {
 		dprintk(CVP_ERR, "Failed to power on cvp\n");
 		goto err_iris_power_on;
@@ -5398,7 +5411,11 @@ static int __load_fw(struct iris_hfi_device *device)
 		goto fail_init_pkt;
 	}
 
+	mutex_lock(&device->mmcx_lock);
+	poweron_inprogress = true;
 	rc = __iris_power_on(device);
+	poweron_inprogress = false;
+	mutex_unlock(&device->mmcx_lock);
 	if (rc) {
 		dprintk(CVP_ERR, "Failed to power on iris in in load_fw\n");
 		goto fail_iris_power_on;
@@ -5756,6 +5773,7 @@ static struct iris_hfi_device *__add_device(u32 device_id,
 	}
 
 	mutex_init(&hdevice->lock);
+	mutex_init(&hdevice->mmcx_lock);
 	INIT_LIST_HEAD(&hdevice->sess_head);
 
 	return hdevice;
@@ -5800,6 +5818,7 @@ void cvp_iris_hfi_delete_device(void *device)
 		return;
 
 	mutex_destroy(&dev->lock);
+	mutex_destroy(&dev->mmcx_lock);
 	destroy_workqueue(dev->cvp_workq);
 	destroy_workqueue(dev->iris_pm_workq);
 	free_irq(dev->cvp_hal_data->irq, dev);
