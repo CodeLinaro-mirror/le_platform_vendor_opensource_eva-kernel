@@ -42,6 +42,7 @@ bool msm_cvp_dcvs_disable = !true;
 int msm_cvp_minidump_enable = 1;
 bool msm_cvp_noc_enable = true;
 bool lsr_session_enabled = false;
+int msm_cvp_hw_wd_recovery = 1;
 #define MAX_DBG_BUF_SIZE 4096
 
 struct cvp_core_inst_pair {
@@ -392,7 +393,7 @@ DEFINE_DEBUGFS_ATTRIBUTE(clk_rate_fops, _clk_rate_get, _clk_rate_set, "%llu\n");
 static int _dsp_dbg_set(void *data, u64 val)
 {
 
-	if (val == 0 || val >= (1 << (EVA_QDI_PROFILE_ON + 1))) {
+	if (val == 0 || val >= (1 << (EVA_UMD_PKT_ON + 1))) {
 		dprintk(CVP_WARN, "DSP debug mask cannot be %llx\n", val);
 		return 0;
 	}
@@ -518,6 +519,8 @@ struct dentry *msm_cvp_debugfs_init_core(struct msm_cvp_core *core,
 		dprintk(CVP_ERR, "debugfs_create_file: fail\n");
 		goto failed_create_dir;
 	}
+	debugfs_create_u32("hw_wd_recovery", 0644, dir,
+			&msm_cvp_hw_wd_recovery);
 failed_create_dir:
 	return dir;
 }
