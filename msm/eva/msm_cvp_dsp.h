@@ -7,6 +7,7 @@
 #define MSM_CVP_DSP_H
 
 #include <linux/types.h>
+#include <linux/refcount.h>
 #include "msm_cvp_debug.h"
 #include "cvp_core_hfi.h"
 
@@ -75,16 +76,23 @@ enum CVP_DSP_COMMAND {
 };
 
 enum eva_dsp_debug_bits {
-	EVA_PORT_INFO_ON = 0,
-	EVA_PORT_DEBUG_ON = 1,
-	EVA_QDI_INFO_ON = 2,
-	EVA_QDI_DEBUG_ON = 3,
-	EVA_MEM_DEBUG_ON = 4,
-	EVA_PORT_PROFILE_ON = 5,
-	EVA_QDI_PROFILE_ON = 6,
-	EVA_UMD_PROFILE_ON = 7,
-	EVA_UMD_DEBUG_ON = 8,
-	EVA_UMD_PKT_ON = 9
+	EVA_KMD_QDI_ON = 0,
+	EVA_KMD_PROF_ON = 1,
+	EVA_KMD_PKT_ON = 2,
+	EVA_KMD_MEM_ON = 3,
+	EVA_KMD_PWR_ON = 4,
+	EVA_KMD_SESS_ON = 5,
+	EVA_KMD_PORT_ON = 6,
+	EVA_KMD_CORE_ON = 7,
+	EVA_UMD_QDI_ON = 8,
+	EVA_UMD_PROF_ON = 9,
+	EVA_UMD_PKT_ON = 10,
+	EVA_UMD_MEM_ON = 11,
+	EVA_UMD_PWR_ON = 12,
+	EVA_UMD_SESS_ON = 13,
+	EVA_UMD_SYNX_ON = 14,
+	EVA_UMD_HFI_ON = 15,
+	EVA_UMD_MAX_DEBUG
 };
 
 struct eva_power_req {
@@ -186,6 +194,7 @@ struct cvp_dsp_fastrpc_driver_entry {
 	uint32_t handle;
 	uint32_t session_cnt;
 	uint32_t driver_name_idx;
+	atomic_t refcount;
 	struct fastrpc_driver cvp_fastrpc_driver;
 	struct fastrpc_device *cvp_fastrpc_device;
 	struct completion fastrpc_probe_completion;
