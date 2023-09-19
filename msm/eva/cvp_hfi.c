@@ -1398,12 +1398,12 @@ static int __iface_cmdq_write(struct iris_hfi_device *device, void *pkt)
 		/* Consumer of cmdq prefers that we raise an interrupt */
 		rc = 0;
 		__write_register(device, CVP_CPU_CS_H2ASOFTINT, 1);
-		dprintk(CVP_PROF, "wr_intr at_time = 0x%llx for pkt_type = 0x%x,sess_id = 0x%x, tid = 0x%x\n",
-					 __read_aon_time(device), pkt_payload[1],pkt_payload[2],pkt_payload[3]);
+		dprintk(CVP_PROF, "wr_intr at_time = 0x%llx for pkt_type = 0x%x \n",
+					 __read_aon_time(device), pkt_payload[1]);
 
 	} else {
-		dprintk(CVP_PROF, "wr_no_intr at_time = 0x%llx for pkt_type = 0x%x,sess_id = 0x%x, tid = 0x%x\n",
-					 __read_aon_time(device), pkt_payload[1],pkt_payload[2],pkt_payload[3]);
+		dprintk(CVP_PROF, "wr_no_intr at_time = 0x%llx for pkt_type = 0x%x\n",
+					 __read_aon_time(device), pkt_payload[1]);
 	}
 	return rc;
 }
@@ -3110,7 +3110,7 @@ static int __response_handler(struct iris_hfi_device *device)
 	int packet_count = 0;
 	u8 *raw_packet = NULL;
 	bool requeue_pm_work = true;
-
+	//u32 reg_val = 0;
 	if (!device || device->state != IRIS_STATE_INIT)
 		return 0;
 	packets = device->response_pkt;
@@ -3124,7 +3124,14 @@ static int __response_handler(struct iris_hfi_device *device)
 		return 0;
 	}
 
-	if (device->intr_status & CVP_FATAL_INTR_BMSK) {
+	//reg_val = __read_register(device, CVP_CPU_CS_SCIACMD);
+	//dprintk(CVP_INFO, "reg: %x, reg value %x\n",
+	//	CVP_CPU_CS_SCIACMD, reg_val);
+	//reg_val = __read_register(device, CVP_CPU_CS_SCIACMDARG0);
+	//dprintk(CVP_INFO, "reg: %x, reg value %x\n",
+	//	CVP_CPU_CS_SCIACMDARG0, reg_val);
+	//
+	if (device->intr_status & CVP_WRAPPER_INTR_MASK_A2HWD_BMSK) {
 		struct cvp_hfi_sfr_struct *vsfr = (struct cvp_hfi_sfr_struct *)
 			device->sfr.align_virtual_addr;
 		struct msm_cvp_cb_info info = {
