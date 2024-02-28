@@ -19,39 +19,11 @@
 #include "msm_cvp_resources.h"
 #include "cvp_core_hfi.h"
 #include "msm_cvp_dsp.h"
+#include "msm_cvp_buf.h"
 
-static void * __cvp_dma_buf_vmap(struct dma_buf *dbuf)
-{
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0))
-	return dma_buf_vmap(dbuf);
-#else
-	struct dma_buf_map map;
-	void *dma_map;
-	int err;
-
-	err = dma_buf_vmap(dbuf, &map);
-	dma_map = err ? NULL : map.vaddr;
-	if (!dma_map)
-		dprintk(CVP_ERR, "map to kvaddr failed\n");
-
-	return dma_map;
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 2, 0))
+#define DMA_ATTR_IOMMU_USE_UPSTREAM_HINT 1
 #endif
-}
-
-static void __cvp_dma_buf_vunmap(struct dma_buf *dbuf, void *vaddr)
-{
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0))
-	dma_buf_vunmap(dbuf, vaddr);
-#else
-	struct dma_buf_map map = { \
-			.vaddr = vaddr, \
-			.is_iomem = false, \
-	};
-
-	if (vaddr)
-		dma_buf_vunmap(dbuf, &map);
-#endif
-}
 
 static int msm_dma_get_device_address(struct dma_buf *dbuf, u32 align,
 	dma_addr_t *iova, u32 flags, struct msm_cvp_platform_resources *res,
@@ -196,7 +168,7 @@ void msm_cvp_smem_put_dma_buf(void *dma_buf)
 		return;
 	}
 
-	dma_heap_buffer_free((struct dma_buf *)dma_buf);
+	dma_buf_put((struct dma_buf *)dma_buf);
 }
 
 int msm_cvp_map_smem(struct msm_cvp_inst *inst,
@@ -307,6 +279,7 @@ static int alloc_dma_mem(size_t size, u32 align, int map_kernel,
 	struct mem_buf_lend_kernel_arg arg;
 	int vmids[1];
 	int perms[1];
+	struct cvp_dma_buf_vmap vmap = {0};
 
 	if (!res) {
 		dprintk(CVP_ERR, "%s: NULL res\n", __func__);
@@ -377,7 +350,8 @@ static int alloc_dma_mem(size_t size, u32 align, int map_kernel,
 
 	if (map_kernel) {
 		dma_buf_begin_cpu_access(dbuf, DMA_BIDIRECTIONAL);
-		mem->kvaddr = __cvp_dma_buf_vmap(dbuf);
+		msm_cvp_dma_buf_vmap(dbuf, &vmap);
+		mem->kvaddr = vmap.vaddr;
 		if (!mem->kvaddr) {
 			dprintk(CVP_ERR,
 				"Failed to map shared mem in kernel\n");
@@ -396,13 +370,14 @@ fail_map:
 	if (map_kernel)
 		dma_buf_end_cpu_access(dbuf, DMA_BIDIRECTIONAL);
 fail_device_address:
-	dma_heap_buffer_free(dbuf);
+	dma_buf_put(dbuf);
 fail_shared_mem_alloc:
 	return rc;
 }
 
 static int free_dma_mem(struct msm_cvp_smem *mem)
 {
+	struct cvp_dma_buf_vmap vmap = {0};
 	dprintk(CVP_MEM,
 		"%s: dma_buf = %pK, device_addr = %x, size = %d, kvaddr = %pK\n",
 		__func__, mem->dma_buf, mem->device_addr, mem->size, mem->kvaddr);
@@ -413,13 +388,14 @@ static int free_dma_mem(struct msm_cvp_smem *mem)
 	}
 
 	if (mem->kvaddr) {
-		__cvp_dma_buf_vunmap(mem->dma_buf, mem->kvaddr);
+		vmap.vaddr = mem->kvaddr;
+		msm_cvp_dma_buf_vunmap(mem->dma_buf, &vmap);
 		mem->kvaddr = NULL;
 		dma_buf_end_cpu_access(mem->dma_buf, DMA_BIDIRECTIONAL);
 	}
 
 	if (mem->dma_buf) {
-		dma_heap_buffer_free(mem->dma_buf);
+		dma_buf_put(mem->dma_buf);
 		mem->dma_buf = NULL;
 	}
 

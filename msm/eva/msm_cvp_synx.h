@@ -22,8 +22,7 @@ struct cvp_fence_queue {
 };
 
 struct cvp_fence_type {
-	s32 h_synx;
-	u32 secure_key;
+	u32 h_synx;
 };
 
 struct cvp_fence_command {

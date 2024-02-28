@@ -2,7 +2,7 @@
  *
  * Copyright (c) 2022, Qualcomm Innovation Center, Inc. All rights reserved.
  */
-
+#ifdef CONFIG_EVA_TVM
 #ifndef _CVP_VM_MSGQ_H_
 #define _CVP_VM_MSGQ_H_
 
@@ -75,3 +75,4 @@ struct cvp_msgq_ops {
 
 extern struct cvp_msgq_drv cvp_ipc_msgq;
 #endif
+#endif /* CONFIG_EVA_TVM */

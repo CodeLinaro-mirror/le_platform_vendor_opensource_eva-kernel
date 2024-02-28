@@ -15,7 +15,7 @@
 #include <linux/types.h>
 #include <linux/version.h>
 #include <linux/io.h>
-#include <soc/qcom/of_common.h>
+// #include <soc/qcom/of_common.h>
 #include "msm_cvp_internal.h"
 #include "msm_cvp_debug.h"
 #include "cvp_hfi_api.h"
@@ -755,12 +755,12 @@ MODULE_DEVICE_TABLE(of, msm_cvp_dt_match);
 
 int cvp_of_fdt_get_ddrtype(void)
 {
-#ifdef FIXED_DDR_TYPE
+// #ifdef FIXED_DDR_TYPE
 	/* of_fdt_get_ddrtype() is usually unavailable during pre-sil */
 	return DDR_TYPE_LPDDR5;
-#else
-	return of_fdt_get_ddrtype();
-#endif
+// #else
+	// return of_fdt_get_ddrtype();
+// #endif
 }
 
 void *cvp_get_drv_data(struct device *dev)

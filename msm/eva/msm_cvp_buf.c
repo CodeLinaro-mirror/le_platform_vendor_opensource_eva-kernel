@@ -16,6 +16,15 @@
 #include "msm_cvp_core.h"
 #include "msm_cvp_dsp.h"
 
+void cvp_buf_map_set_vaddr(struct cvp_dma_buf_vmap *vmap, void *vaddr)
+{
+	#if (KERNEL_VERSION(5, 16, 0) > LINUX_VERSION_CODE)
+		dma_buf_map_set_vaddr(&vmap->map, vaddr);
+	#else
+		iosys_map_set_vaddr(&vmap->map, vaddr);
+	#endif
+}
+
 #define CLEAR_USE_BITMAP(idx, inst) \
 	do { \
 		clear_bit(idx, &inst->dma_cache.usage_bitmap); \
@@ -241,7 +250,7 @@ loop:
 		 */
 		if (file->f_mode & mask)
 			file = NULL;
-		else if (!get_file_rcu_many(file, refs))
+		else if (!get_file_rcu(file))
 			goto loop;
 	}
 	rcu_read_unlock();
@@ -813,7 +822,9 @@ static int _wncc_map_metadata_bufs(struct eva_kmd_hfi_packet* in_pkt,
 	int rc = 0, i;
 	struct cvp_buf_type* wncc_metadata_bufs;
 	struct dma_buf* dmabuf;
-	struct dma_buf_map map;
+	struct cvp_dma_buf_vmap vmap = {0};
+
+	cvp_buf_map_set_vaddr(&vmap, (void *)0xdeadbeaf);
 
 	if (!in_pkt || !wncc_metadata ||
 		num_layers < 1 || num_layers > EVA_KMD_WNCC_MAX_LAYERS) {
@@ -844,7 +855,7 @@ static int _wncc_map_metadata_bufs(struct eva_kmd_hfi_packet* in_pkt,
 			break;
 		}
 
-		rc = dma_buf_vmap(dmabuf, &map);
+		rc = msm_cvp_dma_buf_vmap(dmabuf, &vmap);
 		if (rc) {
 			dprintk(CVP_ERR,
 				"%s: dma_buf_vmap() failed for "
@@ -856,8 +867,8 @@ static int _wncc_map_metadata_bufs(struct eva_kmd_hfi_packet* in_pkt,
 		}
 		dprintk(CVP_DBG,
 			"%s: wncc_metadata_bufs[%d] map.is_iomem is %d",
-			__func__, i, map.is_iomem);
-		wncc_metadata[i] = (struct eva_kmd_wncc_metadata*)map.vaddr;
+			__func__, i, vmap.map.is_iomem);
+		wncc_metadata[i] = (struct eva_kmd_wncc_metadata*)vmap.vaddr;
 
 		dma_buf_put(dmabuf);
 	}
@@ -874,7 +885,7 @@ static int _wncc_unmap_metadata_bufs(struct eva_kmd_hfi_packet* in_pkt,
 	int rc = 0, i;
 	struct cvp_buf_type* wncc_metadata_bufs;
 	struct dma_buf* dmabuf;
-	struct dma_buf_map map;
+	struct cvp_dma_buf_vmap vmap = {0};
 
 	if (!in_pkt || !wncc_metadata ||
 		num_layers < 1 || num_layers > EVA_KMD_WNCC_MAX_LAYERS) {
@@ -900,8 +911,8 @@ static int _wncc_unmap_metadata_bufs(struct eva_kmd_hfi_packet* in_pkt,
 			break;
 		}
 
-		dma_buf_map_set_vaddr(&map, wncc_metadata[i]);
-		dma_buf_vunmap(dmabuf, &map);
+		cvp_buf_map_set_vaddr(&vmap, (void *)wncc_metadata[i]);
+		msm_cvp_dma_buf_vunmap(dmabuf, &vmap);
 		wncc_metadata[i] = NULL;
 
 		rc = dma_buf_end_cpu_access(dmabuf, DMA_TO_DEVICE);
@@ -1418,7 +1429,7 @@ static void msm_cvp_unmap_frame_buf(struct msm_cvp_inst *inst,
 			/* smem not in dmamap cache */
 			if (atomic_dec_and_test(&smem->refcount)) {
 				msm_cvp_unmap_smem(inst, smem, "unmap cpu");
-				dma_heap_buffer_free(smem->dma_buf);
+				dma_buf_put(smem->dma_buf);
 				smem->buf_idx |= 0xdead0000;
 				cvp_kmem_cache_free(&cvp_driver->smem_cache, smem);
 				buf->smem = NULL;
@@ -2061,4 +2072,29 @@ int msm_cvp_unregister_buffer(struct msm_cvp_inst *inst,
 		rc = msm_cvp_unmap_buf_wncc(inst, buf);
 	cvp_put_inst(s);
 	return rc;
+}
+
+int msm_cvp_dma_buf_vmap(struct dma_buf *dmabuf, struct cvp_dma_buf_vmap *vmap)
+{
+	int ret = 0;
+
+	#if (KERNEL_VERSION(5, 11, 0) <= LINUX_VERSION_CODE)
+		ret = dma_buf_vmap(dmabuf, &vmap->map);
+		vmap->vaddr = vmap->map.vaddr;
+	#else
+		vmap->vaddr = dma_buf_vmap(dmabuf);
+		if (!vmap->vaddr)
+			ret = -EINVAL;
+	#endif
+
+	return ret;
+}
+
+void msm_cvp_dma_buf_vunmap(struct dma_buf *dmabuf, struct cvp_dma_buf_vmap *vmap)
+{
+	#if (KERNEL_VERSION(5, 11, 0) <= LINUX_VERSION_CODE)
+		dma_buf_vunmap(dmabuf, &vmap->map);
+	#else
+		dma_buf_vunmap(dmabuf, vmap->vaddr);
+	#endif
 }
