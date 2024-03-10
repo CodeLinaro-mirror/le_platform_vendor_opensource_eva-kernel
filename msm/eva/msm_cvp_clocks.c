@@ -12,27 +12,39 @@
 static bool __mmrm_client_check_scaling_supported(
 				struct mmrm_client_desc *client)
 {
-	return mmrm_client_check_scaling_supported(
+	if (msm_cvp_mmrm_enabled)
+		return mmrm_client_check_scaling_supported(
 				client->client_type,
 				client->client_info.desc.client_domain);
+	else
+		return false;
 }
 
 static struct mmrm_client *__mmrm_client_register(
 				struct mmrm_client_desc *client)
 {
-	return mmrm_client_register(client);
+	if (msm_cvp_mmrm_enabled)
+		return mmrm_client_register(client);
+	else
+		return NULL;
 }
 
 static int __mmrm_client_deregister(struct mmrm_client *client)
 {
-	return mmrm_client_deregister(client);
+	if (msm_cvp_mmrm_enabled)
+		return mmrm_client_deregister(client);
+	else
+		return -ENODEV
 }
 
 static int __mmrm_client_set_value_in_range(struct mmrm_client *client,
 					struct mmrm_client_data *data,
 					struct mmrm_client_res_value *val)
 {
-	return mmrm_client_set_value_in_range(client, data, val);
+	if (msm_cvp_mmrm_enabled)
+		return mmrm_client_set_value_in_range(client, data, val);
+	else
+		return -ENODEV;
 }
 
 int msm_cvp_mmrm_notifier_cb(
@@ -254,7 +266,7 @@ int msm_cvp_set_clocks_impl(struct iris_hfi_device *device, u32 freq)
 					return rc;
 				}
 			} else
-#else
+#endif
 			{
 				dprintk(CVP_PWR,
 					"%s: set clock with clk_set_rate\n",
@@ -270,7 +282,6 @@ int msm_cvp_set_clocks_impl(struct iris_hfi_device *device, u32 freq)
 				dprintk(CVP_PWR, "Scaling clock %s to %u\n",
 					cl->name, freq);
 			}
-#endif
 		}
 	}
 
@@ -323,7 +334,7 @@ int msm_cvp_prepare_enable_clk(struct iris_hfi_device *device,
 						"%s Failed set clock %s: %d\n",
 						__func__, cl->name, rc);
 			} else
-#else
+#endif
 			{
 				dprintk(CVP_PWR,
 					"%s: set clock with clk_set_rate\n",
@@ -331,7 +342,6 @@ int msm_cvp_prepare_enable_clk(struct iris_hfi_device *device,
 				clk_set_rate(cl->clk,
 						clk_round_rate(cl->clk, 0));
 			}
-#endif
 		}
 		rc = clk_prepare_enable(cl->clk);
 		if (rc) {
