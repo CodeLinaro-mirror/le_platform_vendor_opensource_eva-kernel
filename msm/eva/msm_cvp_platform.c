@@ -755,12 +755,29 @@ MODULE_DEVICE_TABLE(of, msm_cvp_dt_match);
 
 int cvp_of_fdt_get_ddrtype(void)
 {
-// #ifdef FIXED_DDR_TYPE
+#ifdef FIXED_DDR_TYPE
 	/* of_fdt_get_ddrtype() is usually unavailable during pre-sil */
 	return DDR_TYPE_LPDDR5;
-// #else
+#else
 	// return of_fdt_get_ddrtype();
-// #endif
+	struct device_node *np;
+	int ret, ddr_device_type;
+
+	np = of_find_node_by_path("/memory");
+	if(!np) {
+		dprintk(CVP_ERR, "%s: Memory node not found\n", __func__);
+		return -ENOENT;
+	}
+
+	ret = of_property_read_u32(np, "ddr_device_type", &ddr_device_type);
+	if(ret) {
+		dprintk(CVP_ERR, "%s: ddr_device_type read failed", __func__);
+		return ret;
+	}
+	dprintk(CVP_MEM, "%s: DDR type %d", ddr_device_type);
+
+	return ddr_device_type;
+#endif
 }
 
 void *cvp_get_drv_data(struct device *dev)
