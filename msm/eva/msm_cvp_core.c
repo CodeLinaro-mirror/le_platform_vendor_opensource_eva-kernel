@@ -144,7 +144,7 @@ void *msm_cvp_open(int core_id, int session_type, struct task_struct *task)
 	struct msm_cvp_core *core = NULL;
 	int rc = 0;
 	int i = 0;
-	u32 instance_count;
+	u32 instance_count = 0;
 
 	if (core_id >= MSM_CVP_CORES_MAX ||
 			session_type >= MSM_CVP_MAX_DEVICES) {
