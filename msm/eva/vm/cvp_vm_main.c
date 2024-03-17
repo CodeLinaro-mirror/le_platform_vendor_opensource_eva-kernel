@@ -17,7 +17,7 @@
 #include <linux/workqueue.h>
 #include <linux/platform_device.h>
 #include <linux/soc/qcom/llcc-qcom.h>
-#include <linux/qcom_scm.h>
+#include <linux/firmware/qcom/qcom_scm.h>
 #include <linux/soc/qcom/smem.h>
 #include <linux/dma-mapping.h>
 #include <linux/reset.h>
@@ -44,7 +44,9 @@ static struct msm_cvp_vm_ops vm_ops = {
 };
 
 struct msm_cvp_vm_manager vm_manager = {
+	#ifdef CONFIG_EVA_TVM
 	.msgq_drv = &cvp_ipc_msgq,
+	#endif
 	.vm_rm = &cvp_vm_rm,
 	.vm_ops = &vm_ops,
 };

@@ -2,7 +2,7 @@
  *
  * Copyright (c) 2022, Qualcomm Innovation Center, Inc. All rights reserved.
  */
-
+#ifdef CONFIG_EVA_TVM
 #include <linux/kthread.h>
 #include "cvp_vm_msgq.h"
 #include "msm_cvp_debug.h"
@@ -338,3 +338,4 @@ static struct cvp_msgq_ops msgq_ops = {
 struct cvp_msgq_drv cvp_ipc_msgq = {
 	.ops = &msgq_ops,
 };
+#endif

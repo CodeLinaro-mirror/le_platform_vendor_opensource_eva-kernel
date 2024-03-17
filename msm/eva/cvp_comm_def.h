@@ -29,7 +29,7 @@ enum queue_state {
 #else	/* LA target starts here */
 
 #define CVP_SYNX_ENABLED 1
-#define CVP_MMRM_ENABLED 1
+//#define CVP_MMRM_ENABLED 1
 #define CVP_FASTRPC_ENABLED 1
 
 #ifdef CONFIG_EVA_WAIPIO

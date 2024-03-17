@@ -15,7 +15,7 @@
 #include <linux/types.h>
 #include <linux/version.h>
 #include <linux/io.h>
-#include <soc/qcom/of_common.h>
+// #include <soc/qcom/of_common.h>
 #include "msm_cvp_internal.h"
 #include "msm_cvp_debug.h"
 #include "cvp_hfi_api.h"
@@ -759,7 +759,24 @@ int cvp_of_fdt_get_ddrtype(void)
 	/* of_fdt_get_ddrtype() is usually unavailable during pre-sil */
 	return DDR_TYPE_LPDDR5;
 #else
-	return of_fdt_get_ddrtype();
+	// return of_fdt_get_ddrtype();
+	struct device_node *np;
+	int ret, ddr_device_type;
+
+	np = of_find_node_by_path("/memory");
+	if(!np) {
+		dprintk(CVP_ERR, "%s: Memory node not found\n", __func__);
+		return -ENOENT;
+	}
+
+	ret = of_property_read_u32(np, "ddr_device_type", &ddr_device_type);
+	if(ret) {
+		dprintk(CVP_ERR, "%s: ddr_device_type read failed", __func__);
+		return ret;
+	}
+	dprintk(CVP_MEM, "%s: DDR type %d", ddr_device_type);
+
+	return ddr_device_type;
 #endif
 }
 

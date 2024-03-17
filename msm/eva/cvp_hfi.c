@@ -18,7 +18,8 @@
 #include <linux/workqueue.h>
 #include <linux/platform_device.h>
 #include <linux/soc/qcom/llcc-qcom.h>
-#include <linux/qcom_scm.h>
+#include <linux/version.h>
+#include <linux/firmware/qcom/qcom_scm.h>
 #include <linux/soc/qcom/smem.h>
 #include <linux/dma-mapping.h>
 #include <linux/reset.h>
@@ -109,6 +110,24 @@ static struct iris_hfi_vpu_ops iris2_ops = {
 	.power_off = power_off_iris2,
 	.noc_error_info = __noc_error_info_iris2,
 };
+
+static int cvp_iommu_map(struct iommu_domain* domain, unsigned long iova, phys_addr_t paddr, size_t size, int prot)
+{
+	int rc = 0;
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 2, 0))
+	rc = iommu_map(domain, iova,
+		paddr,
+		size,
+		prot);
+#else
+	rc = iommu_map(domain, iova,
+		paddr,
+		size,
+		prot,
+		0);
+#endif
+	return rc;
+}
 
 /**
  * Utility function to enforce some of our assumptions.  Spam calls to this
@@ -1513,7 +1532,7 @@ static int __get_qdss_iommu_virtual_addr(struct iris_hfi_device *dev,
 
 	for (i = 0; i < num_entries; i++) {
 		if (domain) {
-			rc = iommu_map(domain, iova,
+			rc = cvp_iommu_map(domain, iova,
 					qdss_addr_tbl[i].start,
 					qdss_addr_tbl[i].size,
 					IOMMU_READ | IOMMU_WRITE);
@@ -1925,6 +1944,7 @@ static int iris_hfi_core_init(void *device)
 	}
 
 	/* mmrm registration */
+#ifdef CVP_MMRM_ENABLED
 	if (msm_cvp_mmrm_enabled) {
 		rc = msm_cvp_mmrm_register(device);
 		if (rc) {
@@ -1932,6 +1952,7 @@ static int iris_hfi_core_init(void *device)
 			goto err_core_init;
 		}
 	}
+#endif
 	__set_state(dev, IRIS_STATE_INIT);
 	dev->reg_dumped = false;
 
@@ -2034,10 +2055,12 @@ pm_qos_bail:
 err_core_init:
 	__set_state(dev, IRIS_STATE_DEINIT);
 	__unload_fw(dev);
+#ifdef CVP_MMRM_ENABLED
 	if (dev->mmrm_cvp)
 	{
 		msm_cvp_mmrm_deregister(dev);
 	}
+#endif
 err_load_fw:
 err_no_mem:
 	dprintk(CVP_ERR, "Core init failed\n");
@@ -2079,6 +2102,7 @@ static int iris_hfi_core_release(void *dev)
 	__disable_subcaches(device);
 	__unload_fw(device);
 
+#ifdef CVP_MMRM_ENABLED
 	if (msm_cvp_mmrm_enabled) {
 		rc = msm_cvp_mmrm_deregister(device);
 		if (rc) {
@@ -2087,6 +2111,7 @@ static int iris_hfi_core_release(void *dev)
 				__func__, rc);
 		}
 	}
+#endif
 
 	/* unlink all sessions from device */
 	list_for_each_entry_safe(session, next, &device->sess_head, list) {
@@ -3240,8 +3265,7 @@ static int __init_bus(struct iris_hfi_device *device)
 		WARN(dev_get_drvdata(bus->dev), "%s's drvdata already set\n",
 				dev_name(bus->dev));
 		dev_set_drvdata(bus->dev, device);
-		bus->client = icc_get(&device->res->pdev->dev,
-				bus->master, bus->slave);
+		bus->client = of_icc_get(bus->dev, bus->name);
 		if (IS_ERR_OR_NULL(bus->client)) {
 			rc = PTR_ERR(bus->client) ?: -EBADHANDLE;
 			dprintk(CVP_ERR, "Failed to register bus %s: %d\n",
@@ -4052,12 +4076,12 @@ static int __power_off_controller(struct iris_hfi_device *device)
 	}
 
 	/* PDXFIFO reset: addition for Kailua */
-#ifdef CONFIG_EVA_KALAMA
+//#ifdef CONFIG_EVA_KALAMA
 	__write_register(device, CVP_WRAPPER_AXI_CLOCK_CONFIG, 0x3);
 	__write_register(device, CVP_WRAPPER_QNS4PDXFIFO_RESET, 0x1);
 	__write_register(device, CVP_WRAPPER_QNS4PDXFIFO_RESET, 0x0);
 	__write_register(device, CVP_WRAPPER_AXI_CLOCK_CONFIG, 0x0);
-#endif
+//#endif
 	/* HPG 6.2.2 Step 5 */
 	msm_cvp_disable_unprepare_clk(device, "cvp_clk");
 
