@@ -5,8 +5,7 @@ LINUXINCLUDE    += -I$(EVA_ROOT)/include \
 #srctree is /kernel_platform/common/
 
 ccflags-y += -I$(EVA_ROOT)/msm/eva/ \
-    -I$(INCLUDEDIR) \
-    -I$(SOURCEDIR)/synx-kernel/msm/synx
+    -I$(INCLUDEDIR)
 
 # add flag to compile mmrm actual implementatio instead of stub version.
 # to follow up with mmrm team if techpack users need to define this for long term?

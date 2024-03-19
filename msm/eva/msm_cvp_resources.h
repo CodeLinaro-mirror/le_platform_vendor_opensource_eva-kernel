@@ -42,6 +42,7 @@ struct context_bank_info {
 	struct iommu_domain *domain;
 };
 
+#if (CVP_ENABLE_GENPD == 0)
 struct regulator_info {
 	struct regulator *regulator;
 	bool has_hw_power_collapse;
@@ -52,6 +53,18 @@ struct regulator_set {
 	struct regulator_info *regulator_tbl;
 	u32 count;
 };
+#else
+struct power_domain_info {
+	struct device *genpd_dev;
+	bool has_hw_power_collapse;
+	const char *name;
+};
+
+struct pd_set {
+	struct power_domain_info *pd_tbl;
+	u32 count;
+};
+#endif
 
 struct clock_info {
 	const char *name;
@@ -146,6 +159,20 @@ struct cvp_pm_qos {
 	struct dev_pm_qos_request *pm_qos_hdls;
 };
 
+#if (CVP_ENABLE_OPP == 1)
+struct opp_info {
+	struct device_link *opp_dl;
+	const char *name;
+};
+
+struct opp_set {
+	struct opp_info *opp_tbl;
+	u32 count;
+	void *opp_token;
+	void *clockname_token;
+};
+#endif
+
 struct msm_cvp_platform_resources {
 	phys_addr_t firmware_base;
 	phys_addr_t register_base;
@@ -166,7 +193,11 @@ struct msm_cvp_platform_resources {
 	struct addr_set qdss_addr_set;
 	uint32_t max_ssr_allowed;
 	struct platform_device *pdev;
+#if (CVP_ENABLE_GENPD == 0)
 	struct regulator_set regulator_set;
+#else
+	struct pd_set pd_set;
+#endif
 	struct clock_set clock_set;
 	struct bus_set bus_set;
 	struct reset_set reset_set;
@@ -191,6 +222,9 @@ struct msm_cvp_platform_resources {
 	uint32_t vpu_ver;
 	uint32_t fw_cycles;
 	struct msm_cvp_ubwc_config_data *ubwc_config;
+#if (CVP_ENABLE_OPP == 1)
+	struct opp_set opp_set;
+#endif
 };
 
 static inline bool is_iommu_present(struct msm_cvp_platform_resources *res)

@@ -13,7 +13,14 @@
 #include <linux/iopoll.h>
 #include <linux/of.h>
 #include <linux/pm_qos.h>
-#include <linux/regulator/consumer.h>
+#include "cvp_comm_def.h"
+#if (CVP_ENABLE_GENPD == 0)
+	#include <linux/regulator/consumer.h>
+#else
+	#include <linux/pm_domain.h>
+	#include <linux/pm_opp.h>
+	#include <linux/pm_runtime.h>
+#endif
 #include <linux/slab.h>
 #include <linux/workqueue.h>
 #include <linux/platform_device.h>
@@ -68,10 +75,17 @@ static void iris_hfi_pm_handler(struct work_struct *work);
 static DECLARE_DELAYED_WORK(iris_hfi_pm_work, iris_hfi_pm_handler);
 static inline int __resume(struct iris_hfi_device *device);
 static inline int __suspend(struct iris_hfi_device *device);
+#if (CVP_ENABLE_GENPD == 0)
 static int __disable_regulator(struct iris_hfi_device *device,
 		const char *name);
 static int __enable_regulator(struct iris_hfi_device *device,
 		const char *name);
+#else
+static int __disable_power_domain(struct iris_hfi_device *device,
+		const char *name);
+static int __enable_power_domain(struct iris_hfi_device *device,
+		const char *name);
+#endif
 static void __flush_debug_queue(struct iris_hfi_device *device, u8 *packet);
 static int __initialize_packetization(struct iris_hfi_device *device);
 static struct cvp_hal_session *__get_session(struct iris_hfi_device *device,
@@ -318,6 +332,7 @@ static int __dsp_shutdown(struct iris_hfi_device *device, u32 flags)
 	return rc;
 }
 
+#if (CVP_ENABLE_GENPD == 0)
 static int __acquire_regulator(struct regulator_info *rinfo,
 				struct iris_hfi_device *device)
 {
@@ -397,6 +412,7 @@ err_reg_handoff_failed:
 
 	return rc;
 }
+#endif
 
 static int __write_queue(struct cvp_iface_q_info *qinfo, u8 *packet,
 		bool *rx_req_is_set)
@@ -803,6 +819,20 @@ static void __set_registers(struct iris_hfi_device *device)
 				pdata->noc_qos->safelut_low);
 }
 
+#if (CVP_ENABLE_GENPD == 1)
+static int switch_eva_core_gdsc_mode(struct iris_hfi_device *device, bool sw_mode) {
+	u32 pwr_status_val = 0;
+	int ret;
+	writel_relaxed(!sw_mode, device->cvp_hal_data->register_base + CVP_WRAPPER_CORE_POWER_CONTROL);
+	ret = readl_relaxed_poll_timeout(device->cvp_hal_data->register_base + CVP_WRAPPER_CORE_POWER_STATUS, pwr_status_val, 
+		sw_mode ? (pwr_status_val & BIT(1)) : !(pwr_status_val & BIT(1)), 1, 500);
+	if (ret) {
+		dprintk(CVP_ERR, "%s: invalid CVP_WRAPPER_CORE_POWER_STATUS register value read for sw_mode=%d\n", __func__, sw_mode);
+	}
+	return ret;
+}
+#endif
+
 /*
  * The existence of this function is a hack for 8996 (or certain Iris versions)
  * to overcome a hardware bug.  Whenever the GDSCs momentarily power collapse
@@ -1165,7 +1195,7 @@ exit:
 	return rc;
 }
 
-static int iris_hfi_scale_clocks(void *dev, u32 freq)
+static int iris_hfi_scale_clocks(void *dev, u64 freq)
 {
 	int rc = 0;
 	struct iris_hfi_device *device = dev;
@@ -1183,7 +1213,11 @@ static int iris_hfi_scale_clocks(void *dev, u32 freq)
 		goto exit;
 	}
 
+#if (CVP_ENABLE_OPP == 0)
 	rc = msm_cvp_set_clocks_impl(device, freq);
+#else
+	rc = msm_cvp_opp_set_rate(device, freq);
+#endif
 exit:
 	mutex_unlock(&device->lock);
 
@@ -1835,18 +1869,30 @@ static int __sys_set_coverage(struct iris_hfi_device *device, u32 mode)
 static int __sys_set_power_control(struct iris_hfi_device *device,
 	bool enable)
 {
+#if (CVP_ENABLE_GENPD == 0)
 	struct regulator_info *rinfo;
+#endif
 	bool supported = false;
+	int i;
 	u8 packet[CVP_IFACEQ_VAR_SMALL_PKT_SIZE];
 	struct cvp_hfi_cmd_sys_set_property_packet *pkt =
 		(struct cvp_hfi_cmd_sys_set_property_packet *) &packet;
 
+#if (CVP_ENABLE_GENPD == 0)
 	iris_hfi_for_each_regulator(device, rinfo) {
 		if (rinfo->has_hw_power_collapse) {
 			supported = true;
 			break;
 		}
 	}
+#else
+	for(i = 0; i < device->res->pd_set.count; i++) {
+		if (device->res->pd_set.pd_tbl[i].has_hw_power_collapse) {
+			supported = true;
+			break;
+		}
+	}
+#endif
 
 	if (!supported)
 		return 0;
@@ -3282,6 +3328,7 @@ err_add_dev:
 	return rc;
 }
 
+#if (CVP_ENABLE_GENPD == 0)
 static void __deinit_regulators(struct iris_hfi_device *device)
 {
 	struct regulator_info *rinfo = NULL;
@@ -3293,7 +3340,29 @@ static void __deinit_regulators(struct iris_hfi_device *device)
 		}
 	}
 }
+#else
+static void __deinit_power_domains(struct iris_hfi_device *device)
+{
+	struct msm_cvp_platform_resources *res = device->res;
+	int i;
 
+	dev_pm_opp_of_remove_table(&res->pdev->dev);
+	dev_pm_opp_put_clkname(res->opp_set.clockname_token);
+	res->opp_set.clockname_token = NULL;
+	for(i = 0; i < res->opp_set.count; i++) {
+		device_link_del(res->opp_set.opp_tbl[i].opp_dl);
+		res->opp_set.opp_tbl[i].opp_dl = NULL;
+	}
+	dev_pm_opp_detach_genpd(res->opp_set.opp_token);
+	res->opp_set.opp_token = NULL;
+	for(i = 0; i < res->pd_set.count; i++) {
+		dev_pm_domain_detach(res->pd_set.pd_tbl[i].genpd_dev, true);
+		res->pd_set.pd_tbl[i].genpd_dev = NULL;
+	}
+}
+#endif
+
+#if (CVP_ENABLE_GENPD == 0)
 static int __init_regulators(struct iris_hfi_device *device)
 {
 	int rc = 0;
@@ -3317,6 +3386,85 @@ err_reg_get:
 	__deinit_regulators(device);
 	return rc;
 }
+#else
+static int __init_power_domains(struct iris_hfi_device *device)
+{
+	struct msm_cvp_platform_resources *res = device->res;
+	struct device **opp_vdevs = NULL;
+	const char **opp_tbl = kzalloc(sizeof(char *)*(res->opp_set.count+1), GFP_KERNEL);
+	int i, j, k, ret;
+	if(!opp_tbl) {
+		dprintk(CVP_ERR, "%s: not enough memory for opp_tbl allocation\n", __func__);
+		return -ENOMEM;
+	}
+
+	for(i = 0; i<res->pd_set.count; i++) {
+		res->pd_set.pd_tbl[i].genpd_dev = dev_pm_domain_attach_by_name(&res->pdev->dev, res->pd_set.pd_tbl[i].name);
+		if (IS_ERR_OR_NULL(res->pd_set.pd_tbl[i].genpd_dev)) {
+			dprintk(CVP_ERR, "%s Unable to attach pm_domain for %s\n", __func__, res->pd_set.pd_tbl[i].name);
+			ret = -ENODATA;
+			goto pm_domain_detach;
+		}
+	}
+
+	for(k = 0; k < res->opp_set.count; k++) {
+		opp_tbl[k] = res->opp_set.opp_tbl[k].name;
+	}
+	res->opp_set.opp_token = dev_pm_opp_attach_genpd(&res->pdev->dev, opp_tbl, &opp_vdevs);
+	if(res->opp_set.opp_token < 0) {
+		dprintk(CVP_ERR, "%s unable to attach genpd with opp\n", __func__);
+		ret = -ENODATA;
+		goto pm_domain_detach;
+	}
+
+	for(j = 0; j<res->opp_set.count; j++) {
+		res->opp_set.opp_tbl[j].opp_dl = device_link_add(&res->pdev->dev, opp_vdevs[j],
+				DL_FLAG_RPM_ACTIVE | DL_FLAG_PM_RUNTIME | DL_FLAG_STATELESS);
+		if (!res->opp_set.opp_tbl[j].opp_dl) {
+			dprintk(CVP_ERR, "%s: unable to add link for %s\n", __func__, opp_tbl[j]);
+			ret = -EINVAL;
+			goto err_device_link;
+		}
+	}
+
+	res->opp_set.clockname_token = dev_pm_opp_set_clkname(&res->pdev->dev, "video_cc_mvs1_clk_src");
+	if (res->opp_set.clockname_token < 0) {
+		dprintk(CVP_ERR, "%s unable to set opp clock name\n", __func__);
+		ret = -EINVAL;
+		goto err_device_link;
+	}
+
+	ret = dev_pm_opp_of_add_table(&res->pdev->dev);
+	if (ret) {
+		dprintk(CVP_ERR, "%s: failed to add opp table\n", __func__);
+		ret = -ENODATA;
+		goto err_of_add_opp_table;
+	}
+
+	kfree(opp_tbl);
+	opp_tbl = NULL;
+	return 0;
+
+err_of_add_opp_table:
+	dev_pm_opp_put_clkname(res->opp_set.clockname_token);
+	res->opp_set.clockname_token = NULL;
+err_device_link:
+	for(--j; j>=0; j--) {
+		device_link_del(res->opp_set.opp_tbl[j].opp_dl);
+		res->opp_set.opp_tbl[j].opp_dl = NULL;
+	}
+	dev_pm_opp_detach_genpd(res->opp_set.opp_token);
+	res->opp_set.opp_token = NULL;
+pm_domain_detach:
+	for(--i; i>=0; i--) {
+		dev_pm_domain_detach(res->pd_set.pd_tbl[i].genpd_dev, true);
+		res->pd_set.pd_tbl[i].genpd_dev = NULL;
+	}
+	kfree(opp_tbl);
+	opp_tbl = NULL;
+return ret;
+}
+#endif
 
 static void __deinit_subcaches(struct iris_hfi_device *device)
 {
@@ -3392,11 +3540,19 @@ static int __init_resources(struct iris_hfi_device *device,
 {
 	int i, rc = 0;
 
+#if (CVP_ENABLE_GENPD == 0)
 	rc = __init_regulators(device);
 	if (rc) {
 		dprintk(CVP_ERR, "Failed to get all regulators\n");
 		return -ENODEV;
 	}
+#else
+	rc = __init_power_domains(device);
+	if (rc) {
+		dprintk(CVP_ERR, "Failed to get all power domains\n");
+		return -ENODEV;
+	}
+#endif
 
 	rc = msm_cvp_init_clocks(device);
 	if (rc) {
@@ -3434,7 +3590,11 @@ err_init_reset_clk:
 err_init_bus:
 	msm_cvp_deinit_clocks(device);
 err_init_clocks:
+#if (CVP_ENABLE_GENPD == 0)
 	__deinit_regulators(device);
+#else
+	__deinit_power_domains(device);
+#endif
 	return rc;
 }
 
@@ -3443,11 +3603,16 @@ static void __deinit_resources(struct iris_hfi_device *device)
 	__deinit_subcaches(device);
 	__deinit_bus(device);
 	msm_cvp_deinit_clocks(device);
+#if (CVP_ENABLE_GENPD == 0)
 	__deinit_regulators(device);
+#else
+	__deinit_power_domains(device);
+#endif
 	kfree(device->sys_init_capabilities);
 	device->sys_init_capabilities = NULL;
 }
 
+#if (CVP_ENABLE_GENPD == 0)
 static int __disable_regulator_impl(struct regulator_info *rinfo,
 				struct iris_hfi_device *device)
 {
@@ -3490,6 +3655,7 @@ disable_regulator_failed:
 	msm_cvp_res_handle_fatal_hw_error(device->res, true);
 	return rc;
 }
+#endif
 
 static int __enable_hw_power_collapse(struct iris_hfi_device *device)
 {
@@ -3500,14 +3666,17 @@ static int __enable_hw_power_collapse(struct iris_hfi_device *device)
 		return 0;
 	}
 
+#if (CVP_ENABLE_GENPD == 0)
 	rc = __hand_off_regulators(device);
 	if (rc)
 		dprintk(CVP_WARN,
 			"%s : Failed to enable HW power collapse %d\n",
 				__func__, rc);
+#endif
 	return rc;
 }
 
+#if (CVP_ENABLE_GENPD == 0)
 static int __enable_regulator(struct iris_hfi_device *device,
 		const char *name)
 {
@@ -3538,7 +3707,35 @@ static int __enable_regulator(struct iris_hfi_device *device,
 	dprintk(CVP_ERR, "regulator %s not found\n");
 	return -EINVAL;
 }
+#else
+static int __enable_power_domain(struct iris_hfi_device *device,
+		const char *name)
+{
+	int ret, i;
+	struct power_domain_info *pdinfo = NULL;
 
+	if (ret)
+		return ret;
+
+	for (i = 0; i < device->res->pd_set.count; i++) {
+		pdinfo = &device->res->pd_set.pd_tbl[i];
+		if (strcmp(pdinfo->name, name))
+			continue;
+		ret = pm_runtime_get_sync(pdinfo->genpd_dev);
+		if (ret < 0) {
+			dprintk(CVP_ERR, "%s: unable to runtime get\n", __func__);
+			return ret;
+		}
+	}
+
+	if (ret)
+		return ret;
+
+	return 0;
+}
+#endif
+
+#if (CVP_ENABLE_GENPD == 0)
 static int __disable_regulator(struct iris_hfi_device *device,
 		const char *name)
 {
@@ -3557,6 +3754,30 @@ static int __disable_regulator(struct iris_hfi_device *device,
 	dprintk(CVP_ERR, "%s regulator %s not found\n", __func__, name);
 	return -EINVAL;
 }
+#else
+static int __disable_power_domain(struct iris_hfi_device *device,
+		const char *name)
+{
+	int ret, i;
+	struct power_domain_info *pdinfo = NULL;
+
+	if (ret)
+		return ret;
+
+	for (i = 0; i < device->res->pd_set.count; i++) {
+		pdinfo = &device->res->pd_set.pd_tbl[i];
+		if (strcmp(pdinfo->name, name))
+			continue;
+		ret = pm_runtime_put_sync(pdinfo->genpd_dev);
+		if (ret < 0) {
+			dprintk(CVP_ERR, "%s: unable to runtime put\n", __func__);
+			return ret;
+		}
+	}
+
+	return 0;
+}
+#endif
 
 static int __enable_subcaches(struct iris_hfi_device *device)
 {
@@ -3785,11 +4006,19 @@ static int __power_on_controller(struct iris_hfi_device *device)
 {
 	int rc = 0;
 
+#if (CVP_ENABLE_GENPD == 0)
 	rc = __enable_regulator(device, "cvp");
 	if (rc) {
 		dprintk(CVP_ERR, "Failed to enable ctrler: %d\n", rc);
 		return rc;
 	}
+#else
+	rc = __enable_power_domain(device, "cvp-ctl");
+	if (rc) {
+		dprintk(CVP_ERR, "Failed to enable ctrler power domain: %d\n", rc);
+		return rc;
+	}
+#endif
 
 	rc = call_iris_op(device, reset_ahb2axi_bridge, device);
 	if (rc) {
@@ -3815,7 +4044,11 @@ static int __power_on_controller(struct iris_hfi_device *device)
 fail_enable_clk:
 	msm_cvp_disable_unprepare_clk(device, "gcc_video_axi1");
 fail_reset_clks:
+#if (CVP_ENABLE_GENPD == 0)
 	__disable_regulator(device, "cvp");
+#else
+	__disable_power_domain(device, "cvp-ctl");
+#endif
 	return rc;
 }
 
@@ -3823,29 +4056,67 @@ static int __power_on_core(struct iris_hfi_device *device)
 {
 	int rc = 0;
 
+#if (CVP_ENABLE_GENPD == 0)
 	rc = __enable_regulator(device, "cvp-core");
 	if (rc) {
 		dprintk(CVP_ERR, "Failed to enable core: %d\n", rc);
 		return rc;
 	}
+#else
+	rc = __enable_power_domain(device, "cvp-core");
+	if (rc) {
+		dprintk(CVP_ERR, "Failed to enable core power domain: %d\n", rc);
+		return rc;
+	}
+#endif
+
+#if (CVP_ENABLE_GENPD == 1)
+	rc = switch_eva_core_gdsc_mode(device, true);
+	if (rc) {
+		dprintk(CVP_ERR, "Failed to switch the GDSC mode to SW: %d\n", rc);
+		goto err_switch_gdsc_sw_mode;
+	}
+#endif
 
 	rc = msm_cvp_prepare_enable_clk(device, "video_cc_mvs1_clk_src");
 	if (rc) {
 		dprintk(CVP_ERR, "Failed to enable video_cc_mvs1_clk_src:%d\n",
 			rc);
-		__disable_regulator(device, "cvp-core");
-		return rc;
+		goto err_prepare_enable_mvs1_clk_src;
 	}
 
 	rc = msm_cvp_prepare_enable_clk(device, "core_clk");
 	if (rc) {
 		dprintk(CVP_ERR, "Failed to enable core_clk: %d\n", rc);
-		__disable_regulator(device, "cvp-core");
-		return rc;
+		goto err_prepare_enable_core_clk;
 	}
+
+#if (CVP_ENABLE_GENPD == 1)
+	rc = switch_eva_core_gdsc_mode(device, false);
+	if (rc) {
+		dprintk(CVP_ERR, "Failed to switch the GDSC mode to HW: %d\n", rc);
+		goto err_switch_gdsc_hw_mode;
+	}
+#endif
 
 	dprintk(CVP_PWR, "EVA core powered on\n");
 	return 0;
+
+err_switch_gdsc_hw_mode:
+	msm_cvp_disable_unprepare_clk(device, "core_clk");
+err_prepare_enable_core_clk:
+	msm_cvp_disable_unprepare_clk(device, "video_cc_mvs1_clk_src");
+err_prepare_enable_mvs1_clk_src:
+#if (CVP_ENABLE_GENPD == 1)
+	switch_eva_core_gdsc_mode(device, false);
+#endif
+err_switch_gdsc_sw_mode:
+#if (CVP_ENABLE_GENPD == 0)
+	__disable_regulator(device, "cvp-core");
+#else
+	__disable_power_domain(device, "cvp-core");
+#endif
+return rc;
 }
 
 static int __iris_power_on(struct iris_hfi_device *device)
@@ -4094,7 +4365,11 @@ static int __power_off_controller(struct iris_hfi_device *device)
 		dprintk(CVP_ERR, "Off: Failed to reset ahb2axi: %d\n", rc);
 
 	/* HPG 6.2.2 Step 6 */
+#if (CVP_ENABLE_GENPD == 0)
 	__disable_regulator(device, "cvp");
+#else
+	__disable_power_domain(device, "cvp-ctl");
+#endif
 
 	return 0;
 }
@@ -4118,7 +4393,11 @@ static int __power_off_core(struct iris_hfi_device *device)
 				value);
 			__print_sidebandmanager_regs(device);
 		}
+#if (CVP_ENABLE_GENPD == 0)
 		__disable_regulator(device, "cvp-core");
+#else
+		__disable_power_domain(device, "cvp-core");
+#endif
 		msm_cvp_disable_unprepare_clk(device, "core_clk");
 		msm_cvp_disable_unprepare_clk(device, "video_cc_mvs1_clk_src");
 		return 0;
@@ -4199,7 +4478,11 @@ static int __power_off_core(struct iris_hfi_device *device)
 
 	__write_register(device, CVP_WRAPPER_CORE_CLOCK_CONFIG, config);
 
+#if (CVP_ENABLE_GENPD == 0)
 	__disable_regulator(device, "cvp-core");
+#else
+	__disable_power_domain(device, "cvp-core");
+#endif
 	msm_cvp_disable_unprepare_clk(device, "core_clk");
 	msm_cvp_disable_unprepare_clk(device, "video_cc_mvs1_clk_src");
 	return 0;
