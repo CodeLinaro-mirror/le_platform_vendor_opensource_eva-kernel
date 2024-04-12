@@ -153,6 +153,7 @@ struct cvp_iface_q_info {
 		__thing >= &(__device)->res->__thingy##_set.__thingy##_tbl[0]; \
 		--__thing)
 
+#if (CVP_ENABLE_GENPD == 0)
 /* Regular set helpers */
 #define iris_hfi_for_each_regulator(__device, __rinfo) \
 	iris_hfi_for_each_thing(__device, __rinfo, regulator)
@@ -164,6 +165,7 @@ struct cvp_iface_q_info {
 		__from) \
 	iris_hfi_for_each_thing_reverse_continue(__device, __rinfo, \
 			regulator, __from)
+#endif
 
 /* Clock set helpers */
 #define iris_hfi_for_each_clock(__device, __cinfo) \
@@ -233,7 +235,7 @@ struct iris_hfi_device {
 	u32 version;
 	u32 intr_status;
 	u32 device_id;
-	u32 clk_freq;
+	u64 clk_freq;
 	u32 last_packet_type;
 	u32 error;
 	unsigned long clk_bitrate;

@@ -31,6 +31,8 @@ enum queue_state {
 #define CVP_SYNX_ENABLED 1
 //#define CVP_MMRM_ENABLED 1
 #define CVP_FASTRPC_ENABLED 1
+#define CVP_ENABLE_GENPD 1
+#define CVP_ENABLE_OPP 1
 
 #ifdef CONFIG_EVA_WAIPIO
 #define CVP_MINIDUMP_ENABLED 1
