@@ -25,6 +25,24 @@
 #define DMA_ATTR_IOMMU_USE_UPSTREAM_HINT 1
 #endif
 
+static struct sg_table* __cvp_dma_buf_map_attachment(struct dma_buf_attachment* attach, enum dma_data_direction direction)
+{
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 2, 0))
+	return dma_buf_map_attachment(attach, direction);
+#else
+	return dma_buf_map_attachment_unlocked(attach, direction);
+#endif
+}
+
+static void __cvp_dma_buf_unmap_attachment(struct dma_buf_attachment* attach, struct sg_table* sg_table, enum dma_data_direction direction)
+{
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 2, 0))
+	return dma_buf_unmap_attachment(attach, sg_table,direction);
+#else
+	return dma_buf_unmap_attachment_unlocked(attach, sg_table, direction);
+#endif
+}
+
 static int msm_dma_get_device_address(struct dma_buf *dbuf, u32 align,
 	dma_addr_t *iova, u32 flags, struct msm_cvp_platform_resources *res,
 	struct cvp_dma_mapping_info *mapping_info)
@@ -69,11 +87,13 @@ static int msm_dma_get_device_address(struct dma_buf *dbuf, u32 align,
 		 * required buffer size
 		 */
 		attach->dma_map_attrs |= DMA_ATTR_SKIP_CPU_SYNC;
+		if (flags & SMEM_CAMERA)
+			attach->dma_map_attrs |= DMA_ATTR_QTI_SMMU_PROXY_MAP;
 		if (res->sys_cache_present)
 			attach->dma_map_attrs |=
 				DMA_ATTR_IOMMU_USE_UPSTREAM_HINT;
 
-		table = dma_buf_map_attachment(attach, DMA_BIDIRECTIONAL);
+		table = __cvp_dma_buf_map_attachment(attach, DMA_BIDIRECTIONAL);
 		if (IS_ERR_OR_NULL(table)) {
 			dprintk(CVP_ERR, "Failed to map table %d\n", PTR_ERR(table));
 			dprintk(CVP_ERR,
@@ -84,11 +104,7 @@ static int msm_dma_get_device_address(struct dma_buf *dbuf, u32 align,
 		}
 
 		if (table->sgl) {
-			if (flags & SMEM_CAMERA) {
-				*iova = sg_phys(table->sgl);
-			} else {
-				*iova = table->sgl->dma_address;
-			}
+			*iova = table->sgl->dma_address;
 		} else {
 			dprintk(CVP_ERR, "sgl is NULL\n");
 			rc = -ENOMEM;
@@ -107,7 +123,7 @@ static int msm_dma_get_device_address(struct dma_buf *dbuf, u32 align,
 
 	return 0;
 mem_map_sg_failed:
-	dma_buf_unmap_attachment(attach, table, DMA_BIDIRECTIONAL);
+	__cvp_dma_buf_unmap_attachment(attach, table, DMA_BIDIRECTIONAL);
 mem_map_table_failed:
 	dma_buf_detach(dbuf, attach);
 mem_buf_attach_failed:
@@ -132,7 +148,7 @@ static int msm_dma_put_device_address(u32 flags,
 		return -EINVAL;
 	}
 
-	dma_buf_unmap_attachment(mapping_info->attach,
+	__cvp_dma_buf_unmap_attachment(mapping_info->attach,
 		mapping_info->table, DMA_BIDIRECTIONAL);
 	dma_buf_detach(mapping_info->buf, mapping_info->attach);
 
@@ -506,40 +522,40 @@ struct context_bank_info *msm_cvp_smem_get_context_bank(
 	return match;
 }
 
-int msm_cvp_map_ipcc_regs(u32 *iova)
-{
-	struct context_bank_info *cb;
-	struct msm_cvp_core *core;
-	struct cvp_hfi_device *hfi_ops;
-	struct iris_hfi_device *dev = NULL;
-	phys_addr_t paddr;
-	u32 size;
+// int msm_cvp_map_ipcc_regs(u32 *iova)
+// {
+	// struct context_bank_info *cb;
+	// struct msm_cvp_core *core;
+	// struct cvp_hfi_device *hfi_ops;
+	// struct iris_hfi_device *dev = NULL;
+	// phys_addr_t paddr;
+	// u32 size;
 
-	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
-	if (core) {
-		hfi_ops = core->device;
-		if (hfi_ops)
-			dev = hfi_ops->hfi_device_data;
-	}
+	// core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
+	// if (core) {
+		// hfi_ops = core->device;
+		// if (hfi_ops)
+			// dev = hfi_ops->hfi_device_data;
+	// }
 
-	if (!dev)
-		return -EINVAL;
+	// if (!dev)
+		// return -EINVAL;
 
-	paddr = dev->res->ipcc_reg_base;
-	size = dev->res->ipcc_reg_size;
+	// paddr = dev->res->ipcc_reg_base;
+	// size = dev->res->ipcc_reg_size;
 
-	if (!paddr || !size)
-		return -EINVAL;
+	// if (!paddr || !size)
+		// return -EINVAL;
 
-	cb = msm_cvp_smem_get_context_bank(dev->res, 0);
-	if (!cb) {
-		dprintk(CVP_ERR, "%s: fail to get context bank\n", __func__);
-		return -EINVAL;
-	}
-	*iova = dma_map_resource(cb->dev, paddr, size, DMA_BIDIRECTIONAL, 0);
-	if (*iova == DMA_MAPPING_ERROR) {
-		dprintk(CVP_WARN, "%s: fail to map IPCC regs\n", __func__);
-		return -EFAULT;
-	}
-	return 0;
-}
+	// cb = msm_cvp_smem_get_context_bank(dev->res, 0);
+	// if (!cb) {
+		// dprintk(CVP_ERR, "%s: fail to get context bank\n", __func__);
+		// return -EINVAL;
+	// }
+	// *iova = dma_map_resource(cb->dev, paddr, size, DMA_BIDIRECTIONAL, 0);
+	// if (*iova == DMA_MAPPING_ERROR) {
+		// dprintk(CVP_WARN, "%s: fail to map IPCC regs\n", __func__);
+		// return -EFAULT;
+	// }
+	// return 0;
+// }

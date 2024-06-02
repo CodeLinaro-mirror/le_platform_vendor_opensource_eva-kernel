@@ -3,6 +3,9 @@
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
  */
 
+#include <linux/pm_domain.h>
+#include <linux/pm_opp.h>
+#include <linux/pm_runtime.h>
 #include "msm_cvp_common.h"
 #include "cvp_hfi_api.h"
 #include "msm_cvp_debug.h"
@@ -233,7 +236,8 @@ int msm_cvp_mmrm_set_value_in_range(struct iris_hfi_device *device,
 }
 #endif
 
-int msm_cvp_set_clocks_impl(struct iris_hfi_device *device, u32 freq)
+#if (CVP_ENABLE_OPP == 0)
+int msm_cvp_set_clocks_impl(struct iris_hfi_device *device, u64 freq)
 {
 	struct clock_info *cl;
 	int rc = 0;
@@ -287,12 +291,13 @@ int msm_cvp_set_clocks_impl(struct iris_hfi_device *device, u32 freq)
 
 	return 0;
 }
+#endif
 
 int msm_cvp_scale_clocks(struct iris_hfi_device *device)
 {
 	int rc = 0;
 	struct allowed_clock_rates_table *allowed_clks_tbl = NULL;
-	u32 rate = 0;
+	u64 rate = 0;
 
 	allowed_clks_tbl = device->res->allowed_clks_tbl;
 
@@ -300,7 +305,11 @@ int msm_cvp_scale_clocks(struct iris_hfi_device *device)
 		allowed_clks_tbl[0].clock_rate;
 
 	dprintk(CVP_PWR, "%s: scale clock rate %d\n", __func__, rate);
+#if (CVP_ENABLE_OPP == 0)
 	rc = msm_cvp_set_clocks_impl(device, rate);
+#else
+	rc = msm_cvp_opp_set_rate(device, rate);
+#endif
 	return rc;
 }
 
@@ -339,10 +348,15 @@ int msm_cvp_prepare_enable_clk(struct iris_hfi_device *device,
 				dprintk(CVP_PWR,
 					"%s: set clock with clk_set_rate\n",
 					__func__);
+#if (CVP_ENABLE_OPP == 0)
 				clk_set_rate(cl->clk,
 						clk_round_rate(cl->clk, 0));
+#else
+				msm_cvp_opp_set_rate(device, 0);
+#endif
 			}
 		}
+
 		rc = clk_prepare_enable(cl->clk);
 		if (rc) {
 			dprintk(CVP_ERR, "Failed to enable clock %s\n",
@@ -393,8 +407,19 @@ int msm_cvp_disable_unprepare_clk(struct iris_hfi_device *device,
 					dprintk(CVP_ERR,
 						"%s Failed set clock %s: %d\n",
 						__func__, cl->name, rc);
-			}
+			} else
 #endif
+			{
+				dprintk(CVP_PWR,
+					"%s: set clock with clk_set_rate\n",
+					__func__);
+#if (CVP_ENABLE_OPP == 0)
+				clk_set_rate(cl->clk,
+						clk_round_rate(cl->clk, 0));
+#else
+				msm_cvp_opp_set_rate(device, 0);
+#endif
+			}
 		}
 		return 0;
 	}
@@ -467,3 +492,35 @@ int msm_cvp_set_bw(struct bus_info *bus, unsigned long bw)
 	return rc;
 }
 
+#if (CVP_ENABLE_OPP == 1)
+int msm_cvp_opp_set_rate(struct iris_hfi_device *device, u64 freq)
+{
+	unsigned long opp_freq = 0;
+	struct dev_pm_opp *opp;
+	int ret;
+
+	opp_freq = freq * 3;
+	device->clk_freq = freq;
+
+	opp = dev_pm_opp_find_freq_ceil(&device->res->pdev->dev, &opp_freq);
+	if (IS_ERR(opp)) {
+		opp = dev_pm_opp_find_freq_floor(&device->res->pdev->dev, &opp_freq);
+		if (IS_ERR(opp)) {
+			dprintk(CVP_ERR, "%s: unable to find freq %lld in opp table\n", __func__, freq);
+			return -EINVAL;
+		}
+	}
+	dev_pm_opp_put(opp);
+
+	ret = dev_pm_opp_set_rate(&device->res->pdev->dev, opp_freq);
+	if (ret) {
+		dprintk(CVP_ERR, "%s: failed to set rate\n", __func__);
+		return ret;
+	} else {
+		device->clk_freq = freq;
+		dprintk(CVP_PWR, "%s: clock source rate set to: %ld\n", __func__, opp_freq);
+	}
+
+	return ret;
+}
+#endif

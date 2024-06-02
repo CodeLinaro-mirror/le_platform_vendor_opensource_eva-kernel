@@ -82,6 +82,7 @@ static inline void msm_cvp_free_bus_vectors(
 	res->bus_set.count = 0;
 }
 
+#if (CVP_ENABLE_GENPD == 0)
 static inline void msm_cvp_free_regulator_table(
 			struct msm_cvp_platform_resources *res)
 {
@@ -97,6 +98,27 @@ static inline void msm_cvp_free_regulator_table(
 	res->regulator_set.regulator_tbl = NULL;
 	res->regulator_set.count = 0;
 }
+#else
+static inline void msm_cvp_free_pd_opp_table(struct msm_cvp_platform_resources *res)
+{
+	struct platform_device *pdev = res->pdev;
+	struct pd_set *pd = &res->pd_set;
+	struct opp_set *opp = &res->opp_set;
+	int i;
+
+	for(i = 0; i < pd->count; i++) {
+		pd->pd_tbl[i].name = NULL;
+	}
+	devm_kfree(&pdev->dev, pd->pd_tbl);
+	pd->count = 0;
+
+	for(i = 0; i < opp->count; i++) {
+		opp->opp_tbl[i].name = NULL;
+	}
+	devm_kfree(&pdev->dev, opp->opp_tbl);
+	opp->count = 0;
+}
+#endif
 
 static inline void msm_cvp_free_clock_table(
 			struct msm_cvp_platform_resources *res)
@@ -109,31 +131,35 @@ void msm_cvp_free_platform_resources(
 			struct msm_cvp_platform_resources *res)
 {
 	msm_cvp_free_clock_table(res);
+#if (CVP_ENABLE_GENPD == 0)
 	msm_cvp_free_regulator_table(res);
+#else
+	msm_cvp_free_pd_opp_table(res);
+#endif
 	msm_cvp_free_allowed_clocks_table(res);
 	msm_cvp_free_reg_table(res);
 	msm_cvp_free_qdss_addr_table(res);
 	msm_cvp_free_bus_vectors(res);
 }
 
-static int msm_cvp_load_ipcc_regs(struct msm_cvp_platform_resources *res)
-{
-	int ret = 0;
-	unsigned int reg_config[2];
-	struct platform_device *pdev = res->pdev;
+// static int msm_cvp_load_ipcc_regs(struct msm_cvp_platform_resources *res)
+// {
+	// int ret = 0;
+	// unsigned int reg_config[2];
+	// struct platform_device *pdev = res->pdev;
 
-	ret = of_property_read_u32_array(pdev->dev.of_node, "qcom,ipcc-reg",
-				reg_config, 2);
-	if (ret) {
-		dprintk(CVP_ERR, "Failed to read ipcc reg: %d\n", ret);
-		return ret;
-	}
+	// ret = of_property_read_u32_array(pdev->dev.of_node, "qcom,ipcc-reg",
+				// reg_config, 2);
+	// if (ret) {
+		// dprintk(CVP_ERR, "Failed to read ipcc reg: %d\n", ret);
+		// return ret;
+	// }
 
-	res->ipcc_reg_base = reg_config[0];
-	res->ipcc_reg_size = reg_config[1];
+	// res->ipcc_reg_base = reg_config[0];
+	// res->ipcc_reg_size = reg_config[1];
 
-	return ret;
-}
+	// return ret;
+// }
 
 static int msm_cvp_load_gcc_regs(struct msm_cvp_platform_resources *res)
 {
@@ -476,6 +502,7 @@ err_bus:
 	return rc;
 }
 
+#if (CVP_ENABLE_GENPD == 0)
 static int msm_cvp_load_regulator_table(
 		struct msm_cvp_platform_resources *res)
 {
@@ -571,6 +598,80 @@ err_reg_tbl_alloc:
 	msm_cvp_free_regulator_table(res);
 	return rc;
 }
+#else
+static int msm_cvp_load_pd_opp_table(struct msm_cvp_platform_resources *res)
+{
+	struct platform_device *pdev = res->pdev;
+	struct pd_set *pd = &res->pd_set;
+	struct opp_set *opp = &res->opp_set;
+	int num_pds = 0, num_pds_opps = 0, ret = 0, i;
+	u32 hw_power_collapse;
+
+	num_pds_opps = of_property_count_strings(pdev->dev.of_node, "power-domain-names");
+	if (!num_pds_opps) {
+		dprintk(CVP_ERR, "%s 'power-domain-names' not found in node\n", __func__);
+		goto exit;
+	}
+	ret = of_property_read_u32(pdev->dev.of_node, "qcom,power-domain-idx", &num_pds);
+	if (ret) {
+		dprintk(CVP_ERR, "%s 'qcom,power-domain-idx' not found in node\n", __func__);
+		goto exit;
+	}
+
+	pd->count = num_pds;
+	opp->count = num_pds_opps - num_pds;
+	pd->pd_tbl = devm_kcalloc(&pdev->dev, pd->count, sizeof(*pd->pd_tbl), GFP_KERNEL);
+	if (!pd->pd_tbl) {
+		dprintk(CVP_ERR, "%s: no memory for allocating pd_tbl\n", __func__);
+		ret = -ENOMEM;
+		goto exit;
+	}
+	opp->opp_tbl = devm_kcalloc(&pdev->dev, opp->count, sizeof(*opp->opp_tbl), GFP_KERNEL);
+	if (!opp->opp_tbl) {
+		dprintk(CVP_ERR, "%s: no memory for allocating opp_tbl\n", __func__);
+		ret = -ENOMEM;
+		goto free_pd_tbl;
+	}
+	dprintk(CVP_CORE, "Found %d power domains and %d voltage rails\n", pd->count, opp->count);
+
+	for(i = 0; i < pd->count; i++) {
+		ret = of_property_read_string_index(pdev->dev.of_node, "power-domain-names", i, &(pd->pd_tbl[i].name));
+		if(ret) {
+			dprintk(CVP_ERR, "%s Error reading pd_tbl[%d] name", __func__, i);
+			goto free_opp_tbl;
+		}
+		ret = of_property_read_u32_index(pdev->dev.of_node, "qcom,pd_has_hw_pc", i, &hw_power_collapse);
+		if(ret) {
+			dprintk(CVP_ERR, "%s Error reading pd_tbl[%d] hw_power_collapse", __func__, i);
+			goto free_opp_tbl;
+		}
+		if(hw_power_collapse > 0) {
+			pd->pd_tbl[i].has_hw_power_collapse = true;
+		} else {
+			pd->pd_tbl[i].has_hw_power_collapse = false;
+		}
+	}
+	for(i = 0; i < opp->count; i++) {
+		ret = of_property_read_string_index(pdev->dev.of_node, "power-domain-names", pd->count+i, &(opp->opp_tbl[i].name));
+		if(ret) {
+			dprintk(CVP_ERR, "%s Error reading opp_tbl[%d] name", __func__, i);
+			goto free_opp_tbl;
+		}
+	}
+
+	return 0;
+
+free_opp_tbl:
+	msm_cvp_free_pd_opp_table(res);
+	goto exit; // Avoid double free issue
+free_pd_tbl:
+	devm_kfree(&pdev->dev, pd->pd_tbl);
+exit:
+	pd->count = 0;
+	opp->count = 0;
+	return ret;
+}
+#endif
 
 static int msm_cvp_load_clock_table(
 		struct msm_cvp_platform_resources *res)
@@ -741,7 +842,7 @@ int cvp_read_platform_resources_from_drv_data(
 
 	res->sku_version = platform_data->sku_version;
 
-	res->fw_name = "evass";
+	res->fw_name = "qcom/evass/evass";
 
 	dprintk(CVP_CORE, "Firmware filename: %s\n", res->fw_name);
 
@@ -809,8 +910,8 @@ int cvp_read_platform_resources_from_dt(
 	res->register_base = kres ? kres->start : -1;
 	res->register_size = kres ? (kres->end + 1 - kres->start) : -1;
 
-	kres = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-	res->irq = kres ? kres->start : -1;
+	res->irq = platform_get_irq(pdev, 0);
+	dprintk(CVP_CORE, "%s: res->irq:%d \n", __func__, res->irq);
 
 	rc = msm_cvp_load_subcache_info(res);
 	if (rc)
@@ -826,17 +927,25 @@ int cvp_read_platform_resources_from_dt(
 		goto err_load_reg_table;
 	}
 
-	rc = msm_cvp_load_ipcc_regs(res);
-	if (rc)
-		dprintk(CVP_ERR, "Failed to load IPCC regs: %d\n", rc);
+	// rc = msm_cvp_load_ipcc_regs(res);
+	// if (rc)
+		// dprintk(CVP_ERR, "Failed to load IPCC regs: %d\n", rc);
 
 	rc = msm_cvp_load_gcc_regs(res);
 
+#if (CVP_ENABLE_GENPD == 0)
 	rc = msm_cvp_load_regulator_table(res);
 	if (rc) {
 		dprintk(CVP_ERR, "Failed to load list of regulators %d\n", rc);
 		goto err_load_regulator_table;
 	}
+#else
+	rc = msm_cvp_load_pd_opp_table(res);
+	if (rc) {
+		dprintk(CVP_ERR, "Failed to load pd_tbl and opp_tbl: %d\n", rc);
+		goto err_load_pd_table;
+	}
+#endif
 
 	rc = msm_cvp_load_clock_table(res);
 	if (rc) {
@@ -877,8 +986,13 @@ err_load_reset_table:
 err_load_allowed_clocks_table:
 	msm_cvp_free_clock_table(res);
 err_load_clock_table:
+#if (CVP_ENABLE_GENPD == 0)
 	msm_cvp_free_regulator_table(res);
 err_load_regulator_table:
+#else
+	msm_cvp_free_pd_opp_table(res);
+err_load_pd_table:
+#endif
 	msm_cvp_free_reg_table(res);
 err_load_reg_table:
 	return rc;
@@ -996,13 +1110,16 @@ static int msm_cvp_populate_context_bank(struct device *dev,
 	}
 
 	dprintk(CVP_CORE, "%s: context bank has name %s\n", __func__, cb->name);
-	rc = of_property_read_u32_array(np, "qcom,iommu-dma-addr-pool",
-			(u32 *)&cb->addr_range, 2);
-	if (rc) {
-		dprintk(CVP_ERR,
-			"Could not read addr pool for context bank : %s %d\n",
-			cb->name, rc);
-		goto err_setup_cb;
+	/* Note: ensure address range match the ranges defined in devicetree */
+	if (!strcmp(cb->name, "cvp_hlos")) {
+		cb->addr_range.start = 0x4b000000;
+		cb->addr_range.size = 0x90000000;
+	} else if (!strcmp(cb->name, "cvp_sec_nonpixel")) {
+		cb->addr_range.start = 0x01000000;
+		cb->addr_range.size = 0x25800000;
+	} else if (!strcmp(cb->name, "cvp_sec_pixel")) {
+		cb->addr_range.start = 0x26800000;
+		cb->addr_range.size = 0x24800000;
 	}
 
 	cb->is_secure = of_property_read_bool(np, "qcom,iommu-vmid");
