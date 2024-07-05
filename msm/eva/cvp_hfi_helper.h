@@ -2,6 +2,7 @@
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
  * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2024  Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef __H_CVP_HFI_HELPER_H__
@@ -402,9 +403,9 @@ struct cvp_hfi_dumpmsg_session_hdr {
 
 #define HFI_MAX_HW_ACTIVATIONS_PER_FRAME (6)
 #ifdef LSR_SPLIT_VOTING
-#define HFI_MAX_HW_THREADS (5)
+#define HFI_MAX_HW_THREADS (6)
 #else
-#define HFI_MAX_HW_THREADS (4)
+#define HFI_MAX_HW_THREADS (5)
 #endif
 
 enum hfi_hw_thread {
@@ -412,6 +413,7 @@ enum hfi_hw_thread {
 	HFI_HW_MPU,
 	HFI_HW_OD,
 	HFI_HW_ICA,
+	HFI_HW_XRA,
 #ifdef LSR_SPLIT_VOTING
 	HFI_HW_LSR
 #endif
