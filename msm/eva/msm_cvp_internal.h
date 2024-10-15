@@ -2,6 +2,7 @@
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
  * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _MSM_CVP_INTERNAL_H_
@@ -68,6 +69,7 @@ enum hw_block {
 	CVP_ICA,
 	CVP_MPU,
 	CVP_OD,
+	CVP_XRA,
 #ifdef LSR_SPLIT_VOTING
 	LSR
 #endif
@@ -283,11 +285,13 @@ struct cvp_session_prop {
 #ifdef LSR_SPLIT_VOTING
 	u32 lsr_cycles;
 #endif
+	u32 xra_cycles;
 	u32 fdu_op_cycles;
 	u32 od_op_cycles;
 	u32 mpu_op_cycles;
 	u32 ica_op_cycles;
 	u32 fw_op_cycles;
+	u32 xra_op_cycles;
 #ifdef LSR_SPLIT_VOTING
 	u32 lsr_op_cycles;
 #endif

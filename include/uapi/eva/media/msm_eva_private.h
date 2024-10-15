@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note */
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 #ifndef __MSM_EVA_PRIVATE_H__
 #define __MSM_EVA_PRIVATE_H__
@@ -166,6 +166,10 @@ struct eva_kmd_hfi_packet {
 #define EVA_KMD_PROP_PWR_LSR_LLCC_OP 0x28
 #define EVA_KMD_PROP_PWR_LSR_DDR_OP  0x29
 #endif
+
+#define EVA_KMD_PROP_PWR_XRA          0x30
+#define EVA_KMD_PROP_PWR_XRA_OP       0x31
+#define EVA_KMD_PROP_PWR_FPS_XRA      0x32
 
 #ifdef LSR_SPLIT_VOTING
 #define MAX_KMD_PROP_NUM_PER_PACKET		12
