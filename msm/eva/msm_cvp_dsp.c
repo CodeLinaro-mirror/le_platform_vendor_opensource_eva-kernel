@@ -277,10 +277,12 @@ static int delete_dsp_session(struct msm_cvp_inst *inst,
 		dprintk(CVP_WARN, "%s Unexpected pm_qos off vote %d\n",
 			__func__,
 			inst->core->resources.pm_qos.off_vote_cnt);
-	spin_unlock(&inst->core->resources.pm_qos.lock);
-
 	hdev = inst->core->device;
-	call_hfi_op(hdev, pm_qos_update, hdev->hfi_device_data);
+	spin_unlock(&inst->core->resources.pm_qos.lock);
+	//vote with default value if all sessions are deleted.
+	if(!inst->core->resources.pm_qos.off_vote_cnt){
+		call_hfi_op(hdev, pm_qos_update, hdev->hfi_device_data,PM_QOS_RESUME_LATENCY_DEFAULT_VALUE);
+	}
 
 	rc = msm_cvp_close(inst);
 	if (rc)
@@ -1442,7 +1444,7 @@ static void __dsp_cvp_sess_create(struct cvp_dsp_cmd_msg *cmd)
 	struct pid *pid_s = NULL;
 	struct task_struct *task = NULL;
 	struct cvp_hfi_device *hdev;
-
+	struct iris_hfi_device *dev = NULL;
 	cmd->ret = 0;
 
 	dprintk(CVP_DSP,
@@ -1520,10 +1522,14 @@ static void __dsp_cvp_sess_create(struct cvp_dsp_cmd_msg *cmd)
 
 	spin_lock(&inst->core->resources.pm_qos.lock);
 	inst->core->resources.pm_qos.off_vote_cnt++;
-	spin_unlock(&inst->core->resources.pm_qos.lock);
 	hdev = inst->core->device;
-	call_hfi_op(hdev, pm_qos_update, hdev->hfi_device_data);
-
+	dev = hdev->hfi_device_data;
+	spin_unlock(&inst->core->resources.pm_qos.lock);
+	//only vote if off_vote_cnt ==1, i.e no need to vote for next sessions.
+	if(inst->core->resources.pm_qos.off_vote_cnt == 1){
+		call_hfi_op(hdev, pm_qos_update, hdev->hfi_device_data,
+				dev->res->pm_qos.latency_us);
+	}
 	return;
 
 fail_get_pid:
@@ -1545,7 +1551,7 @@ static void __dsp_cvp_sess_delete(struct cvp_dsp_cmd_msg *cmd)
 	struct cvp_dsp2cpu_cmd_msg *dsp2cpu_cmd = &me->pending_dsp2cpu_cmd;
 	struct cvp_dsp_fastrpc_driver_entry *frpc_node = NULL;
 	struct task_struct *task = NULL;
-	struct cvp_hfi_device *hdev;
+	struct cvp_hfi_device *hdev = NULL;
 
 	cmd->ret = 0;
 
@@ -1591,10 +1597,12 @@ static void __dsp_cvp_sess_delete(struct cvp_dsp_cmd_msg *cmd)
 		dprintk(CVP_WARN, "%s Unexpected pm_qos off vote %d\n",
 			__func__,
 			inst->core->resources.pm_qos.off_vote_cnt);
-	spin_unlock(&inst->core->resources.pm_qos.lock);
-
 	hdev = inst->core->device;
-	call_hfi_op(hdev, pm_qos_update, hdev->hfi_device_data);
+	spin_unlock(&inst->core->resources.pm_qos.lock);
+	if(!inst->core->resources.pm_qos.off_vote_cnt){
+		call_hfi_op(hdev, pm_qos_update, hdev->hfi_device_data,PM_QOS_RESUME_LATENCY_DEFAULT_VALUE);
+	}
+
 
 	rc = msm_cvp_close(inst);
 	if (rc) {

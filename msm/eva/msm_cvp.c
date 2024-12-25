@@ -1292,7 +1292,9 @@ int msm_cvp_session_delete(struct msm_cvp_inst *inst)
 int msm_cvp_session_create(struct msm_cvp_inst *inst)
 {
 	int rc = 0;
-	struct cvp_session_queue *sq;
+	struct cvp_session_queue *sq = NULL;
+	struct iris_hfi_device *dev = NULL;
+	struct cvp_hfi_device *hdev = NULL;
 
 	if (!inst || !inst->core)
 		return -EINVAL;
@@ -1340,7 +1342,15 @@ int msm_cvp_session_create(struct msm_cvp_inst *inst)
 		lsr_session_enabled = true;
 		}
 	}
-
+	spin_lock(&inst->core->resources.pm_qos.lock);
+	inst->core->resources.pm_qos.off_vote_cnt++;
+	hdev = inst->core->device;
+	dev = hdev->hfi_device_data;
+	spin_unlock(&inst->core->resources.pm_qos.lock);
+	//vote only if off_vote_cnt == 1, i.e no need to vote for next sessions.
+	if(inst->core->resources.pm_qos.off_vote_cnt == 1){
+		call_hfi_op(hdev, pm_qos_update, hdev->hfi_device_data, dev->res->pm_qos.latency_us);
+	}
 fail_init:
 	return rc;
 }
@@ -1443,7 +1453,6 @@ static int msm_cvp_session_start(struct msm_cvp_inst *inst,
 		struct eva_kmd_arg *arg)
 {
 	struct cvp_session_queue *sq;
-	struct cvp_hfi_device *hdev;
 
 	sq = &inst->session_queue;
 	spin_lock(&sq->lock);
@@ -1455,15 +1464,6 @@ static int msm_cvp_session_start(struct msm_cvp_inst *inst,
 	}
 	sq->state = QUEUE_START;
 	spin_unlock(&sq->lock);
-
-	if (inst->prop.type == HFI_SESSION_FD
-		|| inst->prop.type == HFI_SESSION_DMM) {
-		spin_lock(&inst->core->resources.pm_qos.lock);
-		inst->core->resources.pm_qos.off_vote_cnt++;
-		spin_unlock(&inst->core->resources.pm_qos.lock);
-		hdev = inst->core->device;
-		call_hfi_op(hdev, pm_qos_update, hdev->hfi_device_data);
-	}
 #ifdef SPAD_UC_BOUNDRY
     if (inst->prop.type == HFI_SESSION_LSR)
     {
