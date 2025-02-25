@@ -2911,8 +2911,9 @@ static void __process_sys_error(struct iris_hfi_device *device)
 			 * since SYS_ERROR indicates that Iris is in the
 			 * process of crashing.
 			 */
-			if (p == NULL)
-			vsfr->rg_data[sfr_buf_size - 1] = '\0';
+			if (p == NULL) {
+				vsfr->rg_data[sfr_buf_size - 1] = '\0';
+                        }
 
 			dprintk(CVP_ERR, "SFR Message from FW: %s\n",
 				vsfr->rg_data);
