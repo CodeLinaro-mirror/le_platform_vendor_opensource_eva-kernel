@@ -2,6 +2,7 @@
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
  * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2024-2025, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <asm/memory.h>
@@ -553,11 +554,11 @@ static int __read_queue(struct cvp_iface_q_info *qinfo, u8 *packet,
 		u32 *pb_tx_req_is_set)
 {
 	struct cvp_hfi_queue_header *queue;
-	u32 packet_size_in_words, new_read_idx;
+	u32 packet_size_in_words, new_read_idx, packet_size_in_bytes;
 	u32 *read_ptr;
 	u32 receive_request = 0;
 	u32 read_idx, write_idx;
-		int rc = 0;
+	int rc = 0;
 
 	if (!qinfo || !packet || !pb_tx_req_is_set) {
 		dprintk(CVP_ERR, "Invalid Params\n");
@@ -626,6 +627,7 @@ static int __read_queue(struct cvp_iface_q_info *qinfo, u8 *packet,
 	}
 
 	packet_size_in_words = (*read_ptr) >> 2;
+	packet_size_in_bytes = *read_ptr;
 	if (!packet_size_in_words) {
 		spin_unlock(&qinfo->hfi_lock);
 		dprintk(CVP_ERR, "Zero packet size\n");
@@ -647,6 +649,12 @@ static int __read_queue(struct cvp_iface_q_info *qinfo, u8 *packet,
 					(u8 *)qinfo->q_array.align_virtual_addr,
 					new_read_idx << 2);
 		}
+		/*
+		 * Copy back the validated size to avoid security issues. As we read
+		 * the packet from a shared queue, there is a possibility that the
+		 * packet->size data gets corrupted by malicious firmware.
+		 */
+		*((u32 *) packet) = packet_size_in_bytes;
 	} else {
 		dprintk(CVP_WARN,
 			"BAD packet received, read_idx: %#x, pkt_size: %d\n",
@@ -1965,38 +1973,29 @@ static int __sys_set_power_control(struct iris_hfi_device *device,
 	return 0;
 }
 
-static void cvp_pm_qos_update(struct iris_hfi_device *device, bool vote_on)
+static void cvp_pm_qos_update(struct iris_hfi_device *device, u32 latency)
 {
-	u32 latency, off_vote_cnt;
 	int i, err = 0;
 
-	spin_lock(&device->res->pm_qos.lock);
-	off_vote_cnt = device->res->pm_qos.off_vote_cnt;
-	spin_unlock(&device->res->pm_qos.lock);
-
-	if (vote_on && off_vote_cnt)
-		return;
-
-	latency = vote_on ? device->res->pm_qos.latency_us :
-			PM_QOS_RESUME_LATENCY_DEFAULT_VALUE;
-
-	if (device->res->pm_qos.latency_us && device->res->pm_qos.pm_qos_hdls)
+	if (device->res->pm_qos.latency_us && device->res->pm_qos.pm_qos_hdls){
 		for (i = 0; i < device->res->pm_qos.silver_count; i++) {
 			err = dev_pm_qos_update_request(
 				&device->res->pm_qos.pm_qos_hdls[i],
 				latency);
 			if (err < 0) {
-				if (vote_on) {
 					dprintk(CVP_WARN,
-						"pm qos on failed %d\n", err);
-				} else {
-					dprintk(CVP_WARN,
-						"pm qos off failed %d\n", err);
+					"pm qos on failed err %d for \
+					latency\n", err,latency);
 				}
+			else {
+				dprintk(CVP_PWR,
+					"pm qos update with  latency = %d \
+					on core %d\n", latency,i);
 			}
 		}
+	}
 }
-static int iris_pm_qos_update(void *device)
+static int iris_pm_qos_update(void *device, u32 latency)
 {
 	struct iris_hfi_device *dev;
 
@@ -2008,7 +2007,7 @@ static int iris_pm_qos_update(void *device)
 	dev = device;
 
 	mutex_lock(&dev->lock);
-	cvp_pm_qos_update(dev, true);
+	cvp_pm_qos_update(dev, latency);
 	mutex_unlock(&dev->lock);
 
 	return 0;
@@ -2904,18 +2903,25 @@ static void __process_sys_error(struct iris_hfi_device *device)
 	struct cvp_hfi_sfr_struct *vsfr = NULL;
 
 	vsfr = (struct cvp_hfi_sfr_struct *)device->sfr.align_virtual_addr;
-	if (vsfr) {
-		void *p = memchr(vsfr->rg_data, '\0', vsfr->bufSize);
-		/*
-		 * SFR isn't guaranteed to be NULL terminated
-		 * since SYS_ERROR indicates that Iris is in the
-		 * process of crashing.
-		 */
-		if (p == NULL)
-			vsfr->rg_data[vsfr->bufSize - 1] = '\0';
+	if(vsfr) {
+		u32 sfr_buf_size = vsfr->bufSize;
+		if (sfr_buf_size < ALIGNED_SFR_SIZE) {
+			void *p = memchr(vsfr->rg_data, '\0', sfr_buf_size);
+			/*
+			 * SFR isn't guaranteed to be NULL terminated
+			 * since SYS_ERROR indicates that Iris is in the
+			 * process of crashing.
+			 */
+			if (p == NULL) {
+				vsfr->rg_data[sfr_buf_size - 1] = '\0';
+                        }
 
-		dprintk(CVP_ERR, "SFR Message from FW: %s\n",
+			dprintk(CVP_ERR, "SFR Message from FW: %s\n",
 				vsfr->rg_data);
+		}
+	}
+	else {
+		dprintk(CVP_ERR, "Error: vsfr is NULL\n");
 	}
 }
 
@@ -4777,7 +4783,7 @@ static inline int __suspend(struct iris_hfi_device *device)
 	call_iris_op(device, power_off, device);
 
 	if (device->res->pm_qos.latency_us && device->res->pm_qos.pm_qos_hdls)
-		cvp_pm_qos_update(device, false);
+		cvp_pm_qos_update(device, PM_QOS_RESUME_LATENCY_DEFAULT_VALUE);
 
 	return rc;
 
@@ -6324,7 +6330,7 @@ static inline int __resume(struct iris_hfi_device *device)
 	__set_threshold_registers(device);
 
 	if (device->res->pm_qos.latency_us && device->res->pm_qos.pm_qos_hdls)
-		cvp_pm_qos_update(device, true);
+		cvp_pm_qos_update(device, device->res->pm_qos.latency_us);
 
 	__sys_set_debug(device, msm_cvp_fw_debug);
 
