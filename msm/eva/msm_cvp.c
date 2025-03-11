@@ -3,6 +3,7 @@
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
  * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
  * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2024-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include "msm_cvp.h"
@@ -11,7 +12,7 @@
 #include "msm_cvp_buf.h"
 #include "msm_gpu_eva.h"
 #include "cvp_hfi_api.h"
-
+#include <linux/vmalloc.h>
 struct cvp_power_level {
 	unsigned long core_sum;
 	unsigned long op_core_sum;
@@ -193,14 +194,16 @@ static int msm_cvp_session_process_hfi(
 	unsigned int in_offset,
 	unsigned int in_buf_num)
 {
-	int pkt_idx, pkt_type, rc = 0;
+	int pkt_idx, pkt_type, rc = 0, i = 0;
 	struct cvp_hfi_device *hdev;
 	unsigned int offset = 0, buf_num = 0, signal;
 	struct cvp_session_queue *sq;
 	struct msm_cvp_inst *s;
 	bool is_config_pkt;
-	enum buf_map_type map_type;
+	uint32_t *fd_arr = NULL;
+	struct cvp_buf_type *buf = NULL;
 	struct cvp_hfi_cmd_session_hdr *cmd_hdr;
+	enum buf_map_type map_type = MAP_INVALID;
 
 	if (!inst || !inst->core || !in_pkt) {
 		dprintk(CVP_ERR, "%s: invalid params\n", __func__);
@@ -267,30 +270,63 @@ static int msm_cvp_session_process_hfi(
 	    /* The kdata will be overriden by transaction ID if the cmd has buf */
 	    cmd_hdr->client_data.kdata = pkt_idx;
 
-	    if (map_type == MAP_PERSIST)
-	    	rc = msm_cvp_map_user_persist(inst, in_pkt, offset, buf_num);
-	    else if (map_type == UNMAP_PERSIST)
-	    	rc = msm_cvp_mark_user_persist(inst, in_pkt, offset, buf_num);
-	    else
-	    	rc = msm_cvp_map_frame(inst, in_pkt, offset, buf_num);
+		if (map_type == MAP_PERSIST) {
+			fd_arr = vmalloc(sizeof(uint32_t) * buf_num);
+			if (!fd_arr) {
+				dprintk(CVP_ERR, "%s: fd array allocation failed\n", __func__);
+				rc = -ENOMEM;
+				goto exit;
+			} else {
+				memset((void *)fd_arr, -1, sizeof(uint32_t) * buf_num);
+			}
+			rc = msm_cvp_map_user_persist(inst, in_pkt, offset, buf_num, fd_arr);
+		} else if (map_type == UNMAP_PERSIST) {
+			rc = msm_cvp_mark_user_persist(inst, in_pkt, offset, buf_num);
+			if (!rc) {
+				rc = msm_cvp_unmap_user_persist(inst, in_pkt, offset, buf_num);
+			} else {
+				dprintk(CVP_WARN, "%s: Clent persist buffer not found.\n",
+							__func__);
+			}
+		} else {
+			rc = msm_cvp_map_frame(inst, in_pkt, offset, buf_num);
+		}
 	}
 	if (rc)
 		goto exit;
 
 	rc = call_hfi_op(hdev, session_send, (void *)inst->session, in_pkt);
 	if (rc) {
-		dprintk(CVP_ERR,
-			"%s: Failed in call_hfi_op %d, %x\n",
-			__func__, in_pkt->pkt_data[0], in_pkt->pkt_data[1]);
-		goto exit;
+		dprintk(CVP_ERR,"%s: Failed in call_hfi_op %d, %x\n",
+				__func__, in_pkt->pkt_data[0],
+				in_pkt->pkt_data[1]);
+		if (map_type == MAP_FRAME) {
+			msm_cvp_unmap_frame(inst, cmd_hdr->client_data.kdata);
+		} else if (map_type == MAP_PERSIST) {
+			for (i = 0; i < in_buf_num; i++) {
+				// Update the in_pkt s.t iova is replaced back with fd
+				buf = (struct cvp_buf_type *)&in_pkt->pkt_data[offset];
+				offset += sizeof(*buf) >> 2;
+				if (!buf->size || fd_arr[i] < 0)
+					continue;
+				buf->fd = fd_arr[i];
+			}
+			rc = msm_cvp_mark_user_persist(inst, in_pkt, offset, buf_num);
+			if (!rc) {
+				rc = msm_cvp_unmap_user_persist(inst, in_pkt, offset, buf_num);
+			} else {
+				dprintk(CVP_WARN, "%s:  Clent persist buffer not found.\n",
+							__func__);
+			}
+		}
 	}
-
 	if (signal != HAL_NO_RESP)
 		dprintk(CVP_ERR, "%s signal %d from UMD is not HAL_NO_RESP\n",
 			__func__, signal);
-
 exit:
 	cvp_put_inst(inst);
+	if (map_type == MAP_PERSIST)
+		vfree(fd_arr);
 	return rc;
 }
 
