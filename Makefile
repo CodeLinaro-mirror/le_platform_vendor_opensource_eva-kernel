@@ -1,4 +1,5 @@
 M ?= $(shell pwd)
+
 KBUILD_OPTIONS+= EVA_ROOT=$(shell cd $(KERNEL_SRC); readlink -e $(M))
 
 all: modules

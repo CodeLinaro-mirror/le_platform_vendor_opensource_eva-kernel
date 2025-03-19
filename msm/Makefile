@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
 ccflags-y += -I$(srctree)/techpack/eva/msm/eva/ \
-    -I$(srctree)/drivers/media/platform/msm/synx/
+             -I$(EVA_ROOT)/../synx-kernel/msm/synx/ \
+             -I$(EVA_ROOT)/include \
+             -I$(EVA_ROOT)/include/uapi \
+             -I$(EVA_ROOT)/include/uapi/eva
 
 msm-eva-objs := eva/cvp.o \
                 eva/msm_cvp_ioctl.o \

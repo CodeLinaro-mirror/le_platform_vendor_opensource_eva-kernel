@@ -6,7 +6,6 @@
 
 #include <linux/kernel.h>
 #include <linux/notifier.h>
-#include <linux/msm_kgsl.h>
 
 #include "cvp_hfi_helper.h"
 #include "cvp_hfi_api.h"
@@ -16,8 +15,13 @@
 #include "cvp_core_hfi.h"
 #include "msm_cvp_resources.h"
 #include "msm_cvp.h"
+
+#ifndef DISABLE_3_0
+
 #if IS_REACHABLE(CONFIG_QCOM_KGSL)
+#include <linux/msm_kgsl.h>
 #include "msm_gpu_eva.h"
+#endif
 
 
 static int msm_eva_notify_gpu_status ( u32 status );
@@ -173,6 +177,7 @@ int __interface_gpu_init(void)
 	}
 	return rc;
 }
+
 int __interface_gpu_deinit(void)
 {
 	int rc = 0;
@@ -184,4 +189,4 @@ int __interface_gpu_deinit(void)
 	destroy_workqueue(gpu_eva_workq);
 	return rc;
 }
-#endif
+#endif      // DISABLE_3_0
