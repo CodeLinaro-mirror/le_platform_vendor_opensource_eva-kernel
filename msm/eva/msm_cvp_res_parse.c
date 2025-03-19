@@ -9,6 +9,7 @@
 #include <linux/slab.h>
 #include <linux/sort.h>
 #include <linux/of_reserved_mem.h>
+#include <linux/version.h>
 #include "msm_cvp_debug.h"
 #include "msm_cvp_resources.h"
 #include "msm_cvp_res_parse.h"
@@ -1023,11 +1024,25 @@ int cvp_read_platform_resources_from_dt(
 	res->register_base = kres ? kres->start : -1;
 	res->register_size = kres ? (kres->end + 1 - kres->start) : -1;
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 16, 0))    // TODO: Got this version from Video driver code
+	res->irq = platform_get_irq(pdev, 0);
+	res->irq_wd = platform_get_irq(pdev, 1);
+#else
 	kres = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
 	res->irq = kres ? kres->start : -1;
 	//Parsing for WD interrupt
 	kres = platform_get_resource(pdev, IORESOURCE_IRQ, 1);
 	res->irq_wd = kres ? kres->start : -1;
+#endif
+	if (res->irq < 0) {
+		dprintk(CVP_ERR, "%s: Failed to get correct IRQ for msm_cvp, res->irq = %d\n", __func__, res->irq);
+		rc = -1;
+	}
+
+	if (res->irq_wd < 0) {
+		dprintk(CVP_ERR, "%s: Failed to get correct IRQ for CVP WD, res->irq_wd = %d\n", __func__, res->irq_wd);
+		rc = -1;
+	}
 
 	rc = msm_cvp_load_fw_name(res);
 	dprintk(CVP_CORE, "EVA fw: %s found.\n", res->fw_name);

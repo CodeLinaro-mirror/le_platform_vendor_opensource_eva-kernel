@@ -5,6 +5,8 @@
  * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
+#include <linux/version.h>
+
 #include "msm_cvp.h"
 #include "cvp_hfi.h"
 #include "cvp_core_hfi.h"
@@ -679,7 +681,13 @@ wait:
 exit:
 	dprintk(CVP_SYNX, "%s exit\n", current->comm);
 	cvp_put_inst(inst);
+
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 17, 0))
 	do_exit(rc);
+#else
+	kthread_complete_and_exit(NULL, rc);
+#endif
+
 	return rc;
 }
 
@@ -769,7 +777,6 @@ static int msm_cvp_session_process_hfi_fence(struct msm_cvp_inst *inst,
 		f->num_fences = kfc->num_fences;
 		f->output_index = kfc->output_index;
 	}
-
 
 	dprintk(CVP_SYNX, "%s: frameID %llu ktid %llu\n",
 			__func__, f->frame_id, pkt->client_data.kdata);
@@ -1330,9 +1337,9 @@ int msm_cvp_session_create(struct msm_cvp_inst *inst)
 	sq->state = QUEUE_ACTIVE;
 	spin_unlock(&sq->lock);
 
-        if (inst->prop.type == HFI_SESSION_LSR)
+#ifndef DISABLE_3_0
+	if (inst->prop.type == HFI_SESSION_LSR)
 	{
-
 		if(!lsr_session_enabled){
 			rc = __interface_gpu_init();
 			if(rc){
@@ -1342,6 +1349,7 @@ int msm_cvp_session_create(struct msm_cvp_inst *inst)
 		lsr_session_enabled = true;
 		}
 	}
+#endif
 	spin_lock(&inst->core->resources.pm_qos.lock);
 	inst->core->resources.pm_qos.off_vote_cnt++;
 	hdev = inst->core->device;

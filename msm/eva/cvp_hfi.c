@@ -37,8 +37,10 @@
 #include "cvp_dump.h"
 #include "msm_cvp_common.h"
 
+#ifndef DISABLE_3_0
 #if IS_REACHABLE(CONFIG_QCOM_KGSL)
 #include "msm_gpu_eva.h"
+#endif
 #endif
 
 #define FIRMWARE_SIZE			0X00A00000
@@ -308,7 +310,7 @@ static void __dump_packet(u8 *packet, enum cvp_msg_prio log_level)
 
 static int __dsp_suspend(struct iris_hfi_device *device, bool force, u32 flags)
 {
-	int rc;
+	int rc = 0;
 	struct cvp_hal_session *temp;
 
 	if (msm_cvp_dsp_disable)
@@ -337,12 +339,12 @@ static int __dsp_suspend(struct iris_hfi_device *device, bool force, u32 flags)
 	}
 
 	dprintk(CVP_DSP, "%s: dsp suspended\n", __func__);
-	return 0;
+	return rc;
 }
 
 static int __dsp_resume(struct iris_hfi_device *device, u32 flags)
 {
-	int rc;
+	int rc = 0;
 
 	if (msm_cvp_dsp_disable)
 		return 0;
@@ -362,7 +364,7 @@ static int __dsp_resume(struct iris_hfi_device *device, u32 flags)
 
 static int __dsp_shutdown(struct iris_hfi_device *device, u32 flags)
 {
-	int rc;
+	int rc = 0;
 
 	if (msm_cvp_dsp_disable)
 		return 0;
@@ -661,6 +663,7 @@ static int __read_queue(struct cvp_iface_q_info *qinfo, u8 *packet,
 		queue->qhdr_rx_req = 0;
 	else
 		queue->qhdr_rx_req = receive_request;
+
 	queue->qhdr_read_idx = new_read_idx;
 	/*
 	 * mb() to ensure qhdr is updated in main memory
@@ -1868,7 +1871,8 @@ static int __interface_queues_init(struct iris_hfi_device *dev)
 		dprintk(CVP_ERR, "dsp_queues_init failed\n");
 		goto fail_alloc_queue;
 	}
-//#if IS_REACHABLE(CONFIG_QCOM_KGSL)
+#ifndef DISABLE_3_0
+#if IS_REACHABLE(CONFIG_QCOM_KGSL)
         if(lsr_session_enabled){
 		rc = __interface_gpu_init();
 		if(rc){
@@ -1876,8 +1880,8 @@ static int __interface_queues_init(struct iris_hfi_device *dev)
 			return -EINVAL;
 		}
 	}
-
-//#endif
+#endif
+#endif
 	__setup_ucregion_memory_map(dev);
 	__write_register(dev, CVP_CPU_CS_SCIBARG3,0 );
 	return 0;
@@ -1977,17 +1981,18 @@ static void cvp_pm_qos_update(struct iris_hfi_device *device, u32 latency)
 				latency);
 			if (err < 0) {
 					dprintk(CVP_WARN,
-					"pm qos on failed err %d for \
-					latency\n", err,latency);
+					"pm qos on failed with err %d for \
+					latency %u \n", err, latency);
 				}
 			else {
 				dprintk(CVP_PWR,
-					"pm qos update with  latency = %d \
-					on core %d\n", latency,i);
+					"pm qos update with latency = %d \
+					on core %d \n", latency, i);
 			}
 		}
 	}
 }
+
 static int iris_pm_qos_update(void *device, u32 latency)
 {
 	struct iris_hfi_device *dev;
@@ -2202,12 +2207,14 @@ static int iris_hfi_core_release(void *dev)
 
 	__resume(device);
 	__set_state(device, IRIS_STATE_DEINIT);
-//#if IS_REACHABLE(CONFIG_QCOM_KGSL)
+#ifndef DISABLE_3_0
+#if IS_REACHABLE(CONFIG_QCOM_KGSL)
 	if(lsr_session_enabled){
 		__interface_gpu_deinit();
 		lsr_session_enabled = false;
 	}
-//#endif
+#endif
+#endif
 	__dsp_shutdown(device, 0);
 
 	__release_subcaches(device);
@@ -2557,6 +2564,7 @@ err_create_pkt:
 	mutex_unlock(&device->lock);
 	return rc;
 }
+
 static int iris_hfi_session_stop(void *sess)
 {
 	//struct cvp_session_release_buffers_packet pkt;
@@ -2596,12 +2604,13 @@ static int iris_hfi_session_send(void *sess,
 		struct eva_kmd_hfi_packet *in_pkt)
 {
 	int rc = 0;
-	struct eva_kmd_hfi_packet pkt;
+	struct eva_kmd_hfi_packet *pkt = kzalloc(sizeof(struct eva_kmd_hfi_packet), GFP_KERNEL);
 	struct cvp_hal_session *session = sess;
 	struct iris_hfi_device *device;
 
 	if (!session || !session->device) {
 		dprintk(CVP_ERR, "invalid session");
+		kfree(pkt);
 		return -ENODEV;
 	}
 
@@ -2613,20 +2622,19 @@ static int iris_hfi_session_send(void *sess,
 		goto err_send_pkt;
 	}
 	rc = call_hfi_pkt_op(device, session_send,
-			&pkt, session, in_pkt);
+			pkt, session, in_pkt);
 	if (rc) {
 		dprintk(CVP_ERR,
 				"failed to create pkt\n");
 		goto err_send_pkt;
 	}
 
-	if (__iface_cmdq_write(session->device, &pkt))
+	if (__iface_cmdq_write(session->device, pkt))
 		rc = -ENOTEMPTY;
 
 err_send_pkt:
 	mutex_unlock(&device->lock);
-	return rc;
-
+	kfree(pkt);
 	return rc;
 }
 
@@ -3486,7 +3494,7 @@ err_core_init:
 
 static int __handle_reset_clk(struct msm_cvp_platform_resources *res,
 			int reset_index, enum reset_state state,
-			enum power_state pwr_state)
+			enum eva_power_state pwr_state)
 {
 	int rc = 0;
 	struct reset_control *rst;
@@ -3664,7 +3672,7 @@ skip_sw_ctrl:
 static int reset_ahb2axi_bridge(struct iris_hfi_device *device)
 {
 	int rc, i;
-	enum power_state s;
+	enum eva_power_state s;
 
 	if (!device) {
 		dprintk(CVP_ERR, "NULL device\n");
@@ -3839,108 +3847,108 @@ static void __deinit_subcaches(struct iris_hfi_device *device)
 exit:
 	return;
 }
+
 static int map_llcc_iommu_addr(struct iris_hfi_device *device, struct subcache_info *sinfo)
 {
-	u32 iova= 0;
+	u32 iova = 0;
 	u32 scid = 0;
 	int rc = 0;
 	struct context_bank_info *cb;
 	//non-secure context bank
 	cb = msm_cvp_smem_get_context_bank(device->res, 0);
-		if (!cb) {
-				dprintk(CVP_ERR," %s: failed to get context bank\n", __func__);
-				return 0;
-		}
-	if (cb)
-	{
-		   //LLCC
+
+	if (!cb) {
+		dprintk(CVP_ERR," %s: failed to get context bank\n", __func__);
+		return 0;
+	}
+
+	if (cb) {
+
+		//LLCC
 		dprintk(CVP_CORE, " %s: init_subcaches: %s\n", __func__,
 			sinfo->name);
 
-		if (!strcmp("eva_left", sinfo->name))
-		  {
-			  scid = sinfo->subcache->slice_id;
-			 rc = iommu_map(cb->domain,
+		if (!strcmp("eva_left", sinfo->name)) {
+			scid = sinfo->subcache->slice_id;
+			rc = iommu_map(cb->domain,
 							device->res->llccevaleft_iova,
 							device->res->llccevaleft_phyaddr + (0x1000*scid),
 							device->res->llccevaleft_size ,
 							IOMMU_CACHE | IOMMU_READ | IOMMU_WRITE);
-			 if (rc) {
-					 dprintk(CVP_ERR," %s:  iommu_map llcc eva left failed, rc:%d\n", __func__, rc);
-			 }
-			 else{
-		             dprintk(CVP_INFO," %s:  iommu_map llcc eva left Mapping status , rc:%d, i_p_s :%x,%x,%x\n", __func__, rc,
-				            device->res->llccevaleft_iova,
+			if (rc) {
+					dprintk(CVP_ERR," %s:  iommu_map llcc eva left failed, rc:%d\n", __func__, rc);
+			}
+			else {
+					dprintk(CVP_INFO," %s:  iommu_map llcc eva left Mapping status , rc:%d, i_p_s :%x,%x,%x\n", __func__, rc,
+							device->res->llccevaleft_iova,
 							device->res->llccevaleft_phyaddr + (0x1000*scid),
 							device->res->llccevaleft_size);
 
-					 iova = device->res->llccevaleft_iova;
-					 device->reg_map_status_flg |= LLCCEVALEFT_REG_MAP_FLG;
-			 }
-
-		  }
-		  else if (!strcmp("eva_right", sinfo->name))
-		  {
-			  scid = sinfo->subcache->slice_id;
-			 rc = iommu_map(cb->domain,
+					iova = device->res->llccevaleft_iova;
+					device->reg_map_status_flg |= LLCCEVALEFT_REG_MAP_FLG;
+			}
+		}
+		else if (!strcmp("eva_right", sinfo->name)) {
+			scid = sinfo->subcache->slice_id;
+			rc = iommu_map(cb->domain,
 							device->res->llccevaright_iova,
 							device->res->llccevaright_phyaddr + (0x1000*scid),
 							device->res->llccevaright_size ,
 							IOMMU_CACHE | IOMMU_READ | IOMMU_WRITE);
-			 if (rc) {
-					 dprintk(CVP_ERR,"  %s: iommu_map llcc eva right failed, rc:%d\n", __func__, rc);
-			 }
-			 else{
-		             dprintk(CVP_INFO," %s:  iommu_map llcc eva right Mapping status , rc:%d, i_p_s :%x,%x,%x\n", __func__, rc,
-				            device->res->llccevaright_iova,
+			if (rc) {
+					dprintk(CVP_ERR,"  %s: iommu_map llcc eva right failed, rc:%d\n", __func__, rc);
+			}
+			else {
+					dprintk(CVP_INFO," %s:  iommu_map llcc eva right Mapping status , rc:%d, i_p_s :%x,%x,%x\n", __func__, rc,
+							device->res->llccevaright_iova,
 							device->res->llccevaright_phyaddr + (0x1000*scid),
 							device->res->llccevaright_size);
 
-					 iova = device->res->llccevaright_iova;
-					 device->reg_map_status_flg |= LLCCEVARIGHT_REG_MAP_FLG;
-			 }
-		  }
-		  else if (!strcmp("eva_gain", sinfo->name))
-		  {
-			  scid = sinfo->subcache->slice_id;
-			 rc = iommu_map(cb->domain,
+					iova = device->res->llccevaright_iova;
+					device->reg_map_status_flg |= LLCCEVARIGHT_REG_MAP_FLG;
+			}
+		}
+		else if (!strcmp("eva_gain", sinfo->name)) {
+			scid = sinfo->subcache->slice_id;
+			rc = iommu_map(cb->domain,
 							device->res->llccevagain_iova,
 							device->res->llccevagain_phyaddr + (0x1000*scid),
 							device->res->llccevagain_size ,
 							IOMMU_CACHE | IOMMU_READ | IOMMU_WRITE);
-			 if (rc) {
-					 dprintk(CVP_ERR," %s:  iommu_map eva gain failed, rc:%d\n", __func__, rc);
-			 }
-			 else{
-		             dprintk(CVP_INFO," %s:  iommu_map llcc eva gain Mapping status , rc:%d, i_p_s :%x,%x,%x\n", __func__, rc,
-				            device->res->llccevagain_iova,
+			if (rc) {
+					dprintk(CVP_ERR," %s:  iommu_map eva gain failed, rc:%d\n", __func__, rc);
+			}
+			else {
+					dprintk(CVP_INFO," %s:  iommu_map llcc eva gain Mapping status , rc:%d, i_p_s :%x,%x,%x\n", __func__, rc,
+							device->res->llccevagain_iova,
 							device->res->llccevagain_phyaddr + (0x1000*scid),
 							device->res->llccevagain_size);
 
-					 iova = device->res->llccevagain_iova;
-					 device->reg_map_status_flg |= LLCCEVAGAIN_REG_MAP_FLG;
-			 }
-		}else if (!strcmp("spad", sinfo->name))
-			{
+					iova = device->res->llccevagain_iova;
+					device->reg_map_status_flg |= LLCCEVAGAIN_REG_MAP_FLG;
+			}
+		}
+		else if (!strcmp("spad", sinfo->name)) {
 			dprintk(CVP_INFO, " %s: subcache name %s : no iova map needed \n",__func__,
 			sinfo->name);
-		  }else if (!strcmp("eva_csc_left", sinfo->name))
-		  {
+		}
+		else if (!strcmp("eva_csc_left", sinfo->name)) {
 			dprintk(CVP_INFO, " %s: subcache name %s : no iova map needed \n",__func__,
 					sinfo->name);
-		  }else if (!strcmp("eva_csc_right", sinfo->name))
-		  {
+		}
+		else if (!strcmp("eva_csc_right", sinfo->name)) {
 			dprintk(CVP_INFO, " %s: subcache name %s : no iova map needed \n",__func__,
 					sinfo->name);
-		  }else
-		  {
-			dprintk(CVP_ERR, " %s: %s: Invalid subcache name %s\n",__func__,
+		}
+		else {
+			dprintk(CVP_ERR, " %s: Invalid subcache name %s\n",__func__,
 					sinfo->name);
-		   }
+		}
 	}
-		return iova;
 
+	return iova;
 }
+
 static int __init_subcaches(struct iris_hfi_device *device)
 {
 	int rc = 0;
@@ -3959,38 +3967,39 @@ static int __init_subcaches(struct iris_hfi_device *device)
 		if (!strcmp("cvp", sinfo->name)) {
 			 sinfo->subcache = llcc_slice_getd(LLCC_CVP);  //TODO: AURORA-BU
 			 sinfo->sc_clentid = EVA;
-		} else if (!strcmp("cvpfw", sinfo->name)) {
+		}
+		else if (!strcmp("cvpfw", sinfo->name)) {
 			sinfo->subcache = llcc_slice_getd(LLCC_CVPFW);
 			sinfo->sc_clentid = LLCC_CVPFW;
-		} else if (!strcmp("eva_left", sinfo->name)) {
+		}
+		else if (!strcmp("eva_left", sinfo->name)) {
 			sinfo->subcache = llcc_slice_getd(LLCC_EVALFT);
 			sinfo->sc_clentid = LSR_LEFT;
-				} else if (!strcmp("eva_right", sinfo->name)) {
+		}
+		else if (!strcmp("eva_right", sinfo->name)) {
 			sinfo->subcache = llcc_slice_getd(LLCC_EVARGHT);
 			sinfo->sc_clentid = LSR_RIGHT;
-				} else if (!strcmp("eva_gain", sinfo->name)) {
+		}
+		else if (!strcmp("eva_gain", sinfo->name)) {
 			sinfo->subcache = llcc_slice_getd(LLCC_EVAGAIN);
 			sinfo->sc_clentid = GAIN_MESH;
-		} else if (!strcmp("spad", sinfo->name))
-			   {
+		}
+		else if (!strcmp("spad", sinfo->name)) {
 			sinfo->subcache = llcc_slice_getd(LLCC_SPAD);
 			// Only Activation and DeActivation of SPAD is enough. No need to pass the scids to FW
-			   }
-		 else if (!strcmp("eva_csc_left", sinfo->name))
-			   {
+		}
+		else if (!strcmp("eva_csc_left", sinfo->name)) {
 			sinfo->subcache = llcc_slice_getd(LLCC_EVCSLFT);
 			sinfo->sc_clentid = CSC_LEFT;
-			   }
-		 else if (!strcmp("eva_csc_right", sinfo->name))
-			   {
+		}
+		else if (!strcmp("eva_csc_right", sinfo->name)) {
 			sinfo->subcache = llcc_slice_getd(LLCC_EVCSRGHT);
 			sinfo->sc_clentid = CSC_RIGHT;
-			   }
-			   else
-			   {
-			dprintk(CVP_ERR, "Invalid subcache name %s\n",
-					sinfo->name);
 		}
+		else {
+			dprintk(CVP_ERR, "Invalid subcache name %s\n", sinfo->name);
+		}
+
 		if (IS_ERR_OR_NULL(sinfo->subcache)) {
 			rc = PTR_ERR(sinfo->subcache) ?
 				PTR_ERR(sinfo->subcache) : -EBADHANDLE;
@@ -4000,8 +4009,8 @@ static int __init_subcaches(struct iris_hfi_device *device)
 			sinfo->subcache = NULL;
 			goto err_subcache_get;
 		}
-		dprintk(CVP_CORE, "init_subcaches: %s\n",
-			sinfo->name);
+
+		dprintk(CVP_CORE, "init_subcaches: %s\n", sinfo->name);
 
 		sinfo->sc_ioaddr = map_llcc_iommu_addr(device, sinfo);
 	}
@@ -4172,7 +4181,7 @@ static int __enable_regulator(struct iris_hfi_device *device,
 		return 0;
 	}
 
-	dprintk(CVP_ERR, "regulator %s not found\n");
+	dprintk(CVP_ERR, "regulator %s not found\n", name);
 	return -EINVAL;
 }
 
@@ -4552,10 +4561,11 @@ fail_reset_spad_clks:
 	msm_cvp_disable_unprepare_clk(device, "gcc_ddrss_spad_clk");
 	return rc;
 }
+
 static int __power_on_controller(struct iris_hfi_device *device)
 {
 	int rc = 0;
-	u32 reg_val = 0, bit_val = 0;
+	// u32 reg_val = 0, bit_val = 0;
 
 	rc = __enable_regulator(device, "cvp");
 	if (rc) {
@@ -4563,12 +4573,13 @@ static int __power_on_controller(struct iris_hfi_device *device)
 		return rc;
 	}
 
-	reg_val = __read_register(device, CVP_VIDEO_CC_MVS1C_DIV_DCDR);
-	bit_val = (reg_val >> 0) & 1U;
-	if(bit_val == 0)
-		dprintk(CVP_INFO, "CVP_VIDEO_CC_MVS1C_DIV_DCDR: DIV ratio is set to 1\n");
-	else
-		dprintk(CVP_ERR, "CVP_VIDEO_CC_MVS1C_DIV_DCDR: DIV ratio is not set to 1\n");
+	// NOTE: Commented this code out because we cannot read registers before EVA is powered on.
+	// reg_val = __read_register(device, CVP_VIDEO_CC_MVS1C_DIV_DCDR);
+	// bit_val = (reg_val >> 0) & 1U;
+	// if(bit_val == 0)
+		// dprintk(CVP_INFO, "CVP_VIDEO_CC_MVS1C_DIV_DCDR: DIV ratio is set to 1\n");
+	// else
+		// dprintk(CVP_ERR, "CVP_VIDEO_CC_MVS1C_DIV_DCDR: DIV ratio is not set to 1\n");
 
 	rc = call_iris_op(device, reset_ahb2axi_bridge, device);
 	if (rc) {
@@ -7076,6 +7087,8 @@ static int iris_hfi_validate_session(void *sess, const char *func)
 	mutex_unlock(&device->lock);
 	return rc;
 }
+
+#ifndef DISABLE_3_0
 #if IS_REACHABLE(CONFIG_QCOM_KGSL)
 static int iris_hfi_notify_gpu_status(void *device, u32 packet_type, void *session)
 {
@@ -7102,6 +7115,8 @@ err_create_pkt:
 	return rc;
 }
 #endif
+#endif
+
 static void iris_init_hfi_callbacks(struct cvp_hfi_device *hdev)
 {
 	hdev->core_init = iris_hfi_core_init;
@@ -7128,8 +7143,10 @@ static void iris_init_hfi_callbacks(struct cvp_hfi_device *hdev)
 	hdev->pm_qos_update = iris_pm_qos_update;
 	hdev->spad_activate = iris_enable_spad_subcache;
 	hdev->spad_deactivate = iris_disable_spad_subcache;
+#ifndef DISABLE_3_0
 #if IS_REACHABLE(CONFIG_QCOM_KGSL)
 	hdev->notify_gpu_status = iris_hfi_notify_gpu_status;
+#endif
 #endif
 }
 

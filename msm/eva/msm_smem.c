@@ -20,16 +20,34 @@
 #include "cvp_core_hfi.h"
 #include "msm_cvp_dsp.h"
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 2, 0))
+#define DMA_ATTR_IOMMU_USE_UPSTREAM_HINT 1;
+#endif
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0))
+MODULE_IMPORT_NS(DMA_BUF);
+#endif
+
 static void * __cvp_dma_buf_vmap(struct dma_buf *dbuf)
 {
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0))
 	return dma_buf_vmap(dbuf);
-#else
+#elif (LINUX_VERSION_CODE < KERNEL_VERSION(5, 16, 0))
 	struct dma_buf_map map;
+#else
+	struct iosys_map map;
+#endif
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 13, 0))
 	void *dma_map;
 	int err;
 
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 2, 0))
 	err = dma_buf_vmap(dbuf, &map);
+#else
+	err = dma_buf_vmap_unlocked(dbuf, &map);
+#endif
+
 	dma_map = err ? NULL : map.vaddr;
 	if (!dma_map)
 		dprintk(CVP_ERR, "map to kvaddr failed\n");
@@ -42,14 +60,26 @@ static void __cvp_dma_buf_vunmap(struct dma_buf *dbuf, void *vaddr)
 {
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0))
 	dma_buf_vunmap(dbuf, vaddr);
-#else
+#elif (LINUX_VERSION_CODE < KERNEL_VERSION(5, 16, 0))
 	struct dma_buf_map map = { \
 			.vaddr = vaddr, \
 			.is_iomem = false, \
 	};
+#else
+	struct iosys_map map = { \
+			.vaddr = vaddr, \
+			.is_iomem = false, \
+	};
+#endif
 
-	if (vaddr)
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 13, 0))
+	if (vaddr) {
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 2, 0))
 		dma_buf_vunmap(dbuf, &map);
+#else
+		dma_buf_vunmap_unlocked(dbuf, &map);
+#endif
+	}
 #endif
 }
 
