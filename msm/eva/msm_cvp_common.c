@@ -9,6 +9,7 @@
 #include <linux/slab.h>
 #include <linux/kernel.h>
 #include <linux/bitops.h>
+#include <linux/version.h>
 #include <asm/div64.h>
 #include "msm_cvp_common.h"
 #include "cvp_hfi_api.h"
@@ -31,7 +32,7 @@ static void handle_session_error(enum hal_command_response cmd, void *data);
 
 static void msm_cvp_comm_generate_session_error(struct msm_cvp_inst *inst)
 {
-	dprintk(CVP_WARN, "%s function is deprecated\n");
+	dprintk(CVP_WARN, "%s function is deprecated\n", __func__);
 }
 
 static void dump_hfi_queue(struct iris_hfi_device *device)
@@ -1363,27 +1364,45 @@ int msm_cvp_comm_try_state(struct msm_cvp_inst *inst, int state)
 		inst, hash32_ptr(inst->session), flipped_state, state);
 	switch (flipped_state) {
 	case MSM_CVP_CORE_UNINIT_DONE:
+#if (LINUX_VERSION_CODE > KERNEL_VERSION(5, 3, 18))
+		fallthrough;        /* defined in linux/compiler_attributes.h */
+#endif
 	case MSM_CVP_CORE_INIT:
 		rc = msm_comm_init_core(inst);
 		if (rc || state <= get_flipped_state(inst->state, state))
 			break;
+#if (LINUX_VERSION_CODE > KERNEL_VERSION(5, 3, 18))
+		fallthrough;
+#endif
 	case MSM_CVP_CORE_INIT_DONE:
 		rc = msm_comm_init_core_done(inst);
 		if (rc || state <= get_flipped_state(inst->state, state))
 			break;
+#if (LINUX_VERSION_CODE > KERNEL_VERSION(5, 3, 18))
+		fallthrough;
+#endif
 	case MSM_CVP_OPEN:
 		rc = msm_comm_session_init(flipped_state, inst);
 		if (rc || state <= get_flipped_state(inst->state, state))
 			break;
+#if (LINUX_VERSION_CODE > KERNEL_VERSION(5, 3, 18))
+		fallthrough;
+#endif
 	case MSM_CVP_OPEN_DONE:
 		rc = msm_comm_session_init_done(flipped_state, inst);
 		if (rc || state <= get_flipped_state(inst->state, state))
 			break;
+#if (LINUX_VERSION_CODE > KERNEL_VERSION(5, 3, 18))
+		fallthrough;
+#endif
 	case MSM_CVP_CLOSE:
 		dprintk(CVP_INFO, "to CVP_CLOSE state\n");
 		rc = msm_comm_session_close(flipped_state, inst);
 		if (rc || state <= get_flipped_state(inst->state, state))
 			break;
+#if (LINUX_VERSION_CODE > KERNEL_VERSION(5, 3, 18))
+		fallthrough;
+#endif
 	case MSM_CVP_CLOSE_DONE:
 		dprintk(CVP_INFO, "to CVP_CLOSE_DONE state\n");
 		rc = wait_for_state(inst, flipped_state, MSM_CVP_CLOSE_DONE,
@@ -1391,12 +1410,21 @@ int msm_cvp_comm_try_state(struct msm_cvp_inst *inst, int state)
 		if (rc || state <= get_flipped_state(inst->state, state))
 			break;
 		msm_cvp_comm_session_clean(inst);
+#if (LINUX_VERSION_CODE > KERNEL_VERSION(5, 3, 18))
+		fallthrough;
+#endif
 	case MSM_CVP_CORE_UNINIT:
+#if (LINUX_VERSION_CODE > KERNEL_VERSION(5, 3, 18))
+		fallthrough;
+#endif
 	case MSM_CVP_CORE_INVALID:
 		dprintk(CVP_INFO, "Sending core uninit\n");
 		rc = msm_cvp_deinit_core(inst);
 		if (rc || state <= get_flipped_state(inst->state, state))
 			break;
+#if (LINUX_VERSION_CODE > KERNEL_VERSION(5, 3, 18))
+		fallthrough;
+#endif
 	default:
 		dprintk(CVP_ERR, "State not recognized\n");
 		rc = -EINVAL;

@@ -1,10 +1,18 @@
 LINUXINCLUDE    += -I$(EVA_ROOT)/include \
                    -I$(EVA_ROOT)/include/uapi \
-				   -I$(EVA_ROOT)/include/uapi/eva
+                   -I$(EVA_ROOT)/include/uapi/eva \
 
+ccflags-y += -I$(EVA_ROOT)/include \
+             -I$(EVA_ROOT)/include/uapi \
+             -I$(EVA_ROOT)/include/uapi/eva
+
+ifeq ($(TARGET), ar-sg1)
+ccflags-y += -I$(EVA_ROOT)/../synx-kernel/msm/synx/
+else
 ccflags-y += -I$(srctree)/drivers/media/platform/msm/synx/
+endif
 
-# add flag to compile mmrm actual implementatio instead of stub version.
+# add flag to compile mmrm actual implementation instead of stub version.
 # to follow up with mmrm team if techpack users need to define this for long term?
 KBUILD_CPPFLAGS += -DCONFIG_MSM_MMRM
 
@@ -29,6 +37,14 @@ ifeq ($(CONFIG_ARCH_NEO), y)
 $(info within KBUILD file CONFIG_ARCH_NEO = $(CONFIG_ARCH_NEO))
 KBUILD_CPPFLAGS += -DCONFIG_EVA_NEO=1
 ccflags-y += -DCONFIG_EVA_NEO=1
+
+# NOTE: ar-sg1 refers to the machine name for the Neo 3.0 SP.
+# This is used to distinguish it from older Neo SPs.
+ifeq ($(TARGET), ar-sg1)
+ccflags-y += -DDISABLE_3_0=1
+KBUILD_CPPFLAGS += -DCONFIG_MSM_GLOBAL_SYNX_V2
+endif
+
 endif
 
 msm-eva-objs := eva/cvp.o \
@@ -50,6 +66,6 @@ msm-eva-objs := eva/cvp.o \
         eva/msm_cvp_dsp.o \
         eva/msm_cvp_buf.o \
         eva/msm_cvp_synx.o \
-		eva/cvp_fw_load.o
+	eva/cvp_fw_load.o
 obj-m += msm-eva.o
 

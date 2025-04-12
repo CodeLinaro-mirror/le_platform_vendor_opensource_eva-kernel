@@ -73,7 +73,7 @@ static void print_internal_buffer(u32 tag, const char *str,
 	} else {
 		dprintk(tag,
 		"%s: %x : idx %2d fd %d off %d size %d iova %#x",
-		str, hash32_ptr(inst->session), cbuf->fd,
+		str, hash32_ptr(inst->session), cbuf->index, cbuf->fd,
 		cbuf->offset, cbuf->size, cbuf->smem->device_addr);
 	}
 }
@@ -215,7 +215,11 @@ loop:
 		 */
 		if (file->f_mode & mask)
 			file = NULL;
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 19, 0))     // TODO-SSH: Reference: Elixir bootlin
 		else if (!get_file_rcu_many(file, refs))
+#else
+		else if (!get_file_rcu(file))
+#endif
 			goto loop;
 	}
 	rcu_read_unlock();
@@ -1133,6 +1137,7 @@ struct cvp_internal_buf *cvp_allocate_arp_bufs(struct msm_cvp_inst *inst,
 	buf->smem->flags = smem_flags;
 	rc = msm_cvp_smem_alloc(buffer_size, 1, 0,
 		&(inst->core->resources), buf->smem);
+
 	if (rc) {
 		dprintk(CVP_ERR, "Failed to allocate ARP memory\n");
 		goto err_no_mem;
@@ -1182,7 +1187,7 @@ int cvp_release_arp_buffers(struct msm_cvp_inst *inst)
 
 	mutex_lock(&inst->persistbufs.lock);
 	/* Workaround for FW: release buffer means release all */
-	if (inst->state <= MSM_CVP_CLOSE_DONE) {
+	if (inst->state > MSM_CVP_CORE_INIT_DONE && inst->state <= MSM_CVP_CLOSE_DONE) {
 		rc = call_hfi_op(hdev, session_release_buffers,
 				(void *)inst->session);
 		if (!rc) {
@@ -1270,7 +1275,7 @@ int cvp_allocate_dsp_bufs(struct msm_cvp_inst *inst,
 	rc = msm_cvp_smem_alloc(buffer_size, 1, 0,
 			&(inst->core->resources), buf->smem);
 	if (rc) {
-		dprintk(CVP_ERR, "Failed to allocate ARP memory\n");
+		dprintk(CVP_ERR, "Failed to allocate DSP buf\n");
 		goto err_no_mem;
 	}
 	atomic_inc(&buf->smem->refcount);

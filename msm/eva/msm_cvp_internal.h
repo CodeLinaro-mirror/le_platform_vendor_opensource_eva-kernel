@@ -25,7 +25,10 @@
 #include <media/msm_eva_private.h>
 #include "cvp_hfi_api.h"
 #include "cvp_hfi_helper.h"
+
+#ifdef CVP_SYNX_ENABLED
 #include <synx_api.h>
+#endif
 
 #define MAX_SUPPORTED_INSTANCES 16
 #define MAX_DEBUGFS_NAME 50
