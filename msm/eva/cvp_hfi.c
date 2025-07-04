@@ -2914,11 +2914,10 @@ skip_power_off:
 static void __process_sys_error(struct iris_hfi_device *device)
 {
 	struct cvp_hfi_sfr_struct *vsfr = NULL;
-
 	vsfr = (struct cvp_hfi_sfr_struct *)device->sfr.align_virtual_addr;
 	if(vsfr) {
 		u32 sfr_buf_size = vsfr->bufSize;
-		if (sfr_buf_size < ALIGNED_SFR_SIZE) {
+		if (sfr_buf_size <= ALIGNED_SFR_SIZE) {
 			void *p = memchr(vsfr->rg_data, '\0', sfr_buf_size);
 			/*
 			 * SFR isn't guaranteed to be NULL terminated
