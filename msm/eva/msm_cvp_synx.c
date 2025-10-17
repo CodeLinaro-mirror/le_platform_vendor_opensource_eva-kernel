@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2024-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include "msm_cvp_common.h"
@@ -63,7 +64,7 @@ void cvp_dump_fence_queue(struct msm_cvp_inst *inst)
 			hash32_ptr(inst->session), q->mode, ssid.client_id);
 	#elif IS_REACHABLE(CONFIG_MSM_GLOBAL_SYNX_V2)
 	dprintk(CVP_WARN, "inst %x fence q mode %d, ssid %pK\n",
-			hash32_ptr(inst->session), q->mode, ssid);
+			inst->sess_id, q->mode, ssid);
 	#endif
 
 	dprintk(CVP_WARN, "fence cmdq wait list:\n");
